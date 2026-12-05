@@ -1,7 +1,16 @@
 services:
-  blago-demo:
+  blago:
     build: .
     container_name: blago-demo
-    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0     # listen inside the container
+      PORT: 3000
     ports:
-      - "8080:80"
+      - "${WEB_PORT:-3000}:3000"
+    volumes:
+      - blago-data:/data
+    restart: unless-stopped
+
+volumes:
+  blago-data:

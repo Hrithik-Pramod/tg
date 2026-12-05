@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import qrcode from 'qrcode-generator'
 import { Check, Copy, X } from 'lucide-react'
@@ -85,7 +85,19 @@ export function QRCode({ value, size = 168 }) {
 
 // Primary call-to-action. In Telegram mode it is rendered as the native-looking MainButton.
 export function MainAction({ children, onClick, disabled, icon: Icon, variant = 'primary' }) {
-  const { mode, mainSlot } = useView()
+  const { mode, mainSlot, native } = useView()
+  const clickRef = useRef(onClick)
+  clickRef.current = onClick
+  const useNative = native && variant === 'primary' && window.Telegram?.WebApp?.MainButton
+  useEffect(() => {
+    if (!useNative) return
+    const mb = window.Telegram.WebApp.MainButton
+    const h = () => { if (!disabled) clickRef.current?.() }
+    mb.setParams({ text: String(children), color: disabled ? '#CBD5E1' : '#5A9E1A', text_color: '#FFFFFF', is_active: !disabled, is_visible: true })
+    mb.onClick(h)
+    return () => { mb.offClick(h); mb.hide() }
+  }, [useNative, children, disabled])
+  if (useNative) return null
   if (mode === 'tg' && mainSlot && variant === 'primary') {
     return createPortal(
       <button type="button" onClick={onClick} disabled={disabled}

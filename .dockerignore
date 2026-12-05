@@ -2,3 +2,6 @@ node_modules
 dist
 .git
 *.zip
+.env
+data
+__pycache__

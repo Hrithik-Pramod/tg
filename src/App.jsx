@@ -4,7 +4,7 @@ import {
   FileSignature, CreditCard, Wallet, Smile, ExternalLink, BadgeCheck, MousePointerClick, Fingerprint,
 } from 'lucide-react'
 import { LangContext, useT, curName, curSub } from './i18n'
-import { KEYS, useStored, useSettings, resetDemo, setValue, actions, getSettings } from './store'
+import { KEYS, useStored, useSettings, resetDemo, actions, getSettings, initBackend, isApiMode, tg } from './store'
 import { CURRENCIES, TIERS, byCode } from './data'
 import { ViewContext, Logo, CurrencyIcon, DemoBadge } from './components/ui'
 import ExchangeFlow, { fmtAmount } from './components/ExchangeFlow'
@@ -16,6 +16,7 @@ const TG_USER = { id: 584920113, first_name: { ru: 'Алексей', en: 'Alex' 
 function useBackgroundProcessor() {
   useEffect(() => {
     const id = setInterval(() => {
+      if (isApiMode()) return // the server does this when it is present
       let orders
       try { orders = JSON.parse(localStorage.getItem(KEYS.orders) || '[]') } catch { return }
       const settings = getSettings()
@@ -38,7 +39,48 @@ const MODES = [
 ]
 
 export default function App() {
-  const [lang, setLangStored] = useStored(KEYS.lang, 'ru')
+  const tgLang = tg?.initDataUnsafe?.user?.language_code?.startsWith('en') ? 'en' : 'ru'
+  const [lang, setLangStored] = useStored(KEYS.lang, tg ? tgLang : 'ru')
+  useEffect(() => { initBackend(); if (tg) { tg.ready(); tg.expand() } }, [])
+  if (tg) {
+    // Opened inside real Telegram: full-screen Mini App, native MainButton, real user from initData.
+    return (
+      <LangContext.Provider value={{ lang, setLang: setLangStored }}>
+        <NativeMiniApp />
+      </LangContext.Provider>
+    )
+  }
+  return <DemoApp lang={lang} setLangStored={setLangStored} />
+}
+
+function NativeMiniApp() {
+  const { t } = useT()
+  const u = tg.initDataUnsafe?.user || {}
+  const user = { id: u.id, first_name: u.first_name || '', username: u.username || '', language_code: u.language_code }
+  useBackgroundProcessor()
+  return (
+    <div className="min-h-screen bg-white">
+      <div className="bg-gradient-to-b from-sky-soft to-white px-4 pb-3 pt-4">
+        <div className="flex items-center gap-3">
+          <div className="grid h-11 w-11 place-items-center rounded-full bg-gradient-to-br from-sky-400 to-[#2AABEE] text-lg font-bold text-white">{(user.first_name || '?')[0]}</div>
+          <div className="min-w-0 flex-1">
+            <div className="font-bold">{t('tgGreeting', { name: user.first_name })}</div>
+            <div className="text-xs text-slate-500">{t('tgSub')}</div>
+          </div>
+          <LangToggle />
+        </div>
+        <div className="mt-2 flex items-center gap-2"><Logo size={22} sub={false} /><DemoBadge /></div>
+      </div>
+      <div className="px-4 pb-8 pt-2">
+        <ViewContext.Provider value={{ mode: 'tg', native: true }}>
+          <ExchangeFlow tgUser={user.username ? user : { ...user, username: '' }} />
+        </ViewContext.Provider>
+      </div>
+    </div>
+  )
+}
+
+function DemoApp({ lang, setLangStored }) {
   const initial = ['web', 'tg', 'operator'].includes(location.hash.slice(1)) ? location.hash.slice(1) : null
   const [storedMode, setMode] = useState(initial || localStorage.getItem(KEYS.mode)?.replace(/"/g, '') || 'web')
   const mode = storedMode

@@ -244,7 +244,7 @@ function Details({ draft, tgUser, onBack, onCreate }) {
   const from = byCode[draft.from], to = byCode[draft.to]
   const amountFrom = parseFloat(draft.amount) || 0
   const q = quote(draft.from, draft.to, amountFrom, settings, now)
-  const [f, setF] = useState({ address: '', card: '', phone: '', bank: SBP_BANKS[0], name: '', city: 'moscow', contact: tgUser ? '@' + tgUser.username : '', agree: true })
+  const [f, setF] = useState({ address: '', card: '', phone: '', bank: SBP_BANKS[0], name: '', city: 'moscow', contact: tgUser?.username ? '@' + tgUser.username : '', agree: true })
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
 
   const addrValid = to.type === 'crypto' ? VALIDATORS[to.code].test(f.address.trim()) : true

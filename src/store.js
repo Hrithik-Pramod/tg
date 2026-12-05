@@ -53,7 +53,8 @@ export function useOrders() {
 
 export function useSettings() {
   const [s, set] = useStored(KEYS.settings, DEFAULT_SETTINGS)
-  return [{ ...DEFAULT_SETTINGS, ...s, reserves: { ...DEFAULT_SETTINGS.reserves, ...(s?.reserves || {}) } }, set]
+  const setAndSync = (v) => { set(v); api.putSettings(v) }
+  return [{ ...DEFAULT_SETTINGS, ...s, reserves: { ...DEFAULT_SETTINGS.reserves, ...(s?.reserves || {}) } }, setAndSync]
 }
 
 export function getSettings() {
@@ -73,6 +74,7 @@ export function useNow(ms = 1000) {
 // ---- order mutations ----
 export function addOrder(order) {
   setValue(KEYS.orders, (list) => [order, ...(list || [])])
+  api.putOrder(order)
 }
 
 export function updateOrder(id, patch) {
@@ -85,6 +87,8 @@ export function updateOrder(id, patch) {
       return next
     })
   )
+  const o = getOrder(id)
+  if (o) api.putOrder(o)
 }
 
 export function getOrder(id) {
@@ -132,9 +136,66 @@ export const actions = {
 }
 
 export function resetDemo() {
+  api.reset()
   Object.keys(localStorage)
     .filter((k) => k.startsWith('blago.demo.') && k !== KEYS.lang && k !== KEYS.mode)
     .forEach((k) => localStorage.removeItem(k))
   notify()
   bc?.postMessage('reset')
+}
+
+// ---- optional backend sync ----
+// When the app is served by the Python server (Docker), orders and settings are shared through
+// its small API so the Telegram bot and other devices see them. Opened as plain static files,
+// the app keeps working on localStorage only.
+export const tg = typeof window !== 'undefined' && window.Telegram?.WebApp?.initData ? window.Telegram.WebApp : null
+
+const api = {
+  enabled: false,
+  lastWrite: 0,
+  headers() {
+    const h = { 'Content-Type': 'application/json' }
+    if (tg) h['X-Tg-Init-Data'] = tg.initData
+    return h
+  },
+  send(method, path, body) {
+    if (!this.enabled) return
+    this.lastWrite = Date.now()
+    fetch(path, { method, headers: this.headers(), body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => {})
+  },
+  putOrder(o) { this.send('PUT', `api/orders/${encodeURIComponent(o.id)}`, o) },
+  putSettings(v) { this.send('PUT', 'api/settings', typeof v === 'function' ? getSettings() : v) },
+  reset() { this.send('DELETE', 'api/orders') },
+}
+
+export const isApiMode = () => api.enabled
+
+function writeIfChanged(key, val) {
+  const raw = JSON.stringify(val)
+  if (readRaw(key) !== raw) { localStorage.setItem(key, raw); notify() }
+}
+
+async function pull() {
+  const started = Date.now()
+  const r = await fetch('api/state', { cache: 'no-store' })
+  if (!r.ok) throw new Error('state')
+  const data = await r.json()
+  if (started < api.lastWrite + 300) return // a local change is in flight; take the next poll
+  writeIfChanged(KEYS.orders, data.orders || [])
+  if (data.settings) writeIfChanged(KEYS.settings, data.settings)
+  else api.putSettings(getSettings())
+}
+
+export async function initBackend() {
+  try {
+    const r = await fetch('api/health', { cache: 'no-store' })
+    const h = r.ok && (await r.json())
+    if (!h || !h.ok) return null
+    api.enabled = true
+    await pull()
+    setInterval(() => pull().catch(() => {}), 1500)
+    return h
+  } catch {
+    return null
+  }
 }
