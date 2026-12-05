@@ -1,11 +1,18 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{ brand }} · Sign in</title><link rel="stylesheet" href="/static/style.css"></head>
-<body><div class="login"><form class="card" method="post" action="/login">
+<body><div class="login"><form class="card" method="post" action="{{ '/login/code' if step == 'code' else '/login' }}">
   <div class="brand" style="color:var(--ink);padding:0 0 16px"><div class="logo">💱</div>{{ brand }} Admin</div>
   {% if flash %}<div class="flash {{ flash.kind }}">{{ flash.msg }}</div>{% endif %}
+  {% if step == 'code' %}
+  <p class="muted" style="margin-top:0">🔐 We sent a 6-digit code to your Telegram. Enter it below.</p>
+  <input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" autofocus required maxlength="6">
+  <button class="btn pri" style="width:100%;justify-content:center">Verify</button>
+  <p class="small" style="margin:12px 0 0"><a href="/login">← Back</a></p>
+  {% else %}
   <input name="username" placeholder="Username" autofocus required>
   <input name="password" type="password" placeholder="Password" required>
   <button class="btn pri" style="width:100%;justify-content:center">Sign in</button>
-  <p class="small muted" style="margin:12px 0 0">Demo login is set in <span class="mono">.env</span> (default admin / admin123).</p>
+  <p class="small muted" style="margin:12px 0 0">The owner login is set in <span class="mono">.env</span>. Users with Telegram linked get a login code from the bot.</p>
+  {% endif %}
 </form></div></body></html>

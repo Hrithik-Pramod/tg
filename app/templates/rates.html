@@ -1,12 +1,21 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="top"><div><h1>Rates &amp; fees</h1><div class="sub">Indicative rates the bot quotes to clients. Operators confirm the final rate per order.</div></div></div>
-<div class="banner">⚠️ These are <b>mock demo numbers</b>, not market data. In production this table can be fed from an exchange API (e.g. a USDT order book) with your margin on top.</div>
-<form method="post" action="/rates"><div class="card" style="padding:4px 8px"><table><thead><tr><th>Currency</th><th class="num">Units per 1 USDT</th><th class="num">Fee %</th><th class="num">Client gets for 1,000 USDT</th><th>Updated (UTC)</th></tr></thead><tbody>
+<div class="top"><div><h1>Rates &amp; fees</h1><div class="sub">What the bot and Mini App quote to clients. Operators confirm the final rate per order.</div></div>
+{% if is_mgr %}<div class="right"><form method="post" action="/rates/refresh" class="inline"><button class="btn">🔄 Refresh market rates</button></form></div>{% endif %}</div>
+<div class="banner">
+  <b>Live</b> currencies follow the market automatically every {{ config.RATES_REFRESH_MIN }} min: client rate = market × (1 − markup). USDT is treated as 1 USD.
+  <b>Manual</b> currencies use the number you type. Market source: <span class="mono">{{ config.RATES_API_URL.split('/')[2] }}</span> ·
+  last fetch {{ last_fetch or 'never' }} UTC{% if last_status %} · {{ last_status }}{% endif %}{% if not config.LIVE_RATES %} · <b>live updates are off (LIVE_RATES=0)</b>{% endif %}.
+  Starting numbers are demo values.
+</div>
+<form method="post" action="/rates"><div class="card" style="padding:4px 8px"><table><thead><tr><th>Currency</th><th>Live</th><th class="num">Market / 1 USD</th><th class="num">Markup %</th><th class="num">Client rate / 1 USDT</th><th class="num">Fee %</th><th class="num">Client gets for 1,000 USDT</th><th>Updated (UTC)</th></tr></thead><tbody>
 {% for r in rows %}<tr><td><b>{{ r.currency }}</b></td>
-<td class="num"><input name="per_{{ r.currency }}" value="{{ r.per_usdt }}" type="number" step="any" style="width:130px;text-align:right"></td>
-<td class="num"><input name="fee_{{ r.currency }}" value="{{ r.fee_pct }}" type="number" step="any" style="width:80px;text-align:right"></td>
+<td><input type="checkbox" name="live_{{ r.currency }}" value="1" {{ 'checked' if r.mode == 'live' }} {{ 'disabled' if not is_mgr }}></td>
+<td class="num muted">{{ r.market|fmt if r.market else '-' }}</td>
+<td class="num"><input name="markup_{{ r.currency }}" value="{{ r.markup_pct if r.markup_pct is not none else 1 }}" type="number" step="any" style="width:70px;text-align:right"></td>
+<td class="num"><input name="per_{{ r.currency }}" value="{{ r.per_usdt }}" type="number" step="any" style="width:120px;text-align:right" {{ 'readonly title="Set automatically from market"' if r.mode == 'live' }}></td>
+<td class="num"><input name="fee_{{ r.currency }}" value="{{ r.fee_pct }}" type="number" step="any" style="width:70px;text-align:right"></td>
 <td class="num">{{ (1000 * r.per_usdt * (1 - r.fee_pct/100))|fmt }} {{ r.currency }}</td><td class="small muted">{{ r.updated_at }}</td></tr>{% endfor %}
-<tr><td><input name="new_currency" placeholder="New, e.g. PHP" style="width:120px"></td><td class="num"><input name="new_per" type="number" step="any" style="width:130px"></td><td class="num"><input name="new_fee" type="number" step="any" style="width:80px"></td><td></td><td></td></tr>
-</tbody></table></div><div style="margin-top:12px"><button class="btn pri">Save rates</button></div></form>
+<tr><td><input name="new_currency" placeholder="New, e.g. PHP" style="width:110px"></td><td></td><td></td><td></td><td class="num"><input name="new_per" type="number" step="any" style="width:120px"></td><td class="num"><input name="new_fee" type="number" step="any" style="width:70px"></td><td></td><td></td></tr>
+</tbody></table></div>{% if is_mgr %}<div style="margin-top:12px"><button class="btn pri">Save rates</button></div>{% endif %}</form>
 {% endblock %}

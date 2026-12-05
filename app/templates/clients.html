@@ -3,10 +3,10 @@
 <div class="top"><div><h1>Clients &amp; KYC</h1><div class="sub">{{ rows|length }} clients · pending KYC shown first</div></div></div>
 <form class="filters"><input name="q" value="{{ q }}" placeholder="Search name or @username">
 <select name="kyc"><option value="">Any KYC status</option>{% for s in ['pending','verified','none','rejected'] %}<option value="{{ s }}" {{ 'selected' if kyc==s }}>{{ s|capitalize }}</option>{% endfor %}</select><button class="btn pri">Filter</button></form>
-<div class="card" style="padding:4px 8px"><table><thead><tr><th>Client</th><th>KYC</th><th class="num">Orders</th><th class="num">Completed volume</th><th>Last order</th><th class="num">Daily limit</th><th></th></tr></thead><tbody>
+<div class="card" style="padding:4px 8px"><table><thead><tr><th>Client</th><th>KYC</th><th class="num">Orders</th><th class="num">Completed volume</th><th>Last order</th><th>Lang</th><th class="num">Invited</th><th class="num">Daily limit</th><th></th></tr></thead><tbody>
 {% for c in rows %}<tr><td><a href="/clients/{{ c.id }}"><b>{{ c.full_name }}</b></a><div class="small muted">{{ ('@' ~ c.username) if c.username else '' }}</div></td>
 <td>{{ m.kyc(c.kyc_status) }} {% if c.blocked %}<span class="pill flag">Blocked</span>{% endif %}</td><td class="num">{{ c.n_orders }}</td><td class="num">{{ c.vol|money }}</td>
-<td class="small">{{ (c.last_order or '-')[:16] }}</td><td class="num">{{ c.daily_limit_usd|money }}</td>
-<td>{% if c.kyc_status == 'pending' %}<a class="btn sm pri" href="/clients/{{ c.id }}">Review ID</a>{% endif %}</td></tr>{% endfor %}
+<td class="small">{{ (c.last_order or '-')[:16] }}</td><td class="small">{{ (c.lang or "en")|upper }}</td><td class="num">{{ c.n_refs or "" }}</td><td class="num">{{ c.daily_limit_usd|money }}</td>
+<td>{% if c.kyc_status == 'pending' and is_mgr %}<a class="btn sm pri" href="/clients/{{ c.id }}">Review ID</a>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 {% endblock %}

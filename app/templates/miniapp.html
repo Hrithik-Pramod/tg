@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Order</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:var(--tg-theme-bg-color,#ffffff); --ink:var(--tg-theme-text-color,#16181d);
+  --hint:var(--tg-theme-hint-color,#8a90a0); --link:var(--tg-theme-link-color,#257de0);
+  --btn:var(--tg-theme-button-color,#257de0); --btn-ink:var(--tg-theme-button-text-color,#fff);
+  --card:var(--tg-theme-secondary-bg-color,#f3f4f7); --line:rgba(127,127,127,.18);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{padding:14px 14px 110px;max-width:560px;margin:0 auto}
+.tabs{display:flex;gap:6px;background:var(--card);padding:4px;border-radius:12px;margin-bottom:14px}
+.tabs button{flex:1;border:0;background:transparent;color:var(--ink);padding:9px;border-radius:9px;font:inherit;font-weight:600}
+.tabs button.on{background:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--hint);margin:18px 2px 8px;font-weight:600}
+.svc{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tile{border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:12px;text-align:left;font:inherit;color:var(--ink)}
+.tile .em{font-size:22px;display:block;margin-bottom:4px}
+.tile.on{border-color:var(--btn);background:color-mix(in srgb,var(--btn) 10%,var(--bg))}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1.5px solid var(--line);background:var(--card);border-radius:99px;padding:7px 13px;font:inherit;color:var(--ink);white-space:nowrap}
+.chip.on{border-color:var(--btn);background:var(--btn);color:var(--btn-ink)}
+.wrapchips{flex-wrap:wrap;overflow:visible}
+select,input{width:100%;font:inherit;color:var(--ink);background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:12px}
+input:focus,select:focus{outline:none;border-color:var(--btn)}
+.amount{display:flex;gap:8px;align-items:stretch}
+.amount input{font-size:22px;font-weight:700}
+.quote{background:var(--card);border-radius:12px;padding:12px 14px;margin-top:10px}
+.quote .big{font-size:20px;font-weight:700}
+.quote .row{display:flex;justify-content:space-between;color:var(--hint);font-size:13px;margin-top:4px}
+.note{color:var(--hint);font-size:12px;margin-top:8px}
+.warn{background:#fff4dc;color:#7a5200;border-radius:10px;padding:9px 12px;font-size:13px;margin-top:10px}
+.done{text-align:center;padding:40px 10px}
+.done .em{font-size:56px}
+.ord{background:var(--card);border-radius:12px;padding:11px 13px;margin-bottom:8px}
+.ord .top{display:flex;justify-content:space-between;font-weight:650}
+.ord .sub{color:var(--hint);font-size:13px;margin-top:2px}
+.hidden{display:none}
+.fallback{position:fixed;left:14px;right:14px;bottom:14px;border:0;border-radius:12px;padding:15px;background:var(--btn);color:var(--btn-ink);font:inherit;font-weight:700}
+.fallback:disabled{opacity:.45}
+.banner{background:#fff4dc;color:#7a5200;border-radius:10px;padding:9px 12px;font-size:13px;margin-bottom:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="demo" class="banner hidden"></div>
+  <div class="tabs"><button id="tabNew" class="on"></button><button id="tabMy"></button></div>
+
+  <div id="form">
+    <h3 data-t="service"></h3><div class="svc" id="services"></div>
+    <h3 data-t="where"></h3><div class="chips" id="regions"></div>
+    <div style="margin-top:8px"><select id="country"></select></div>
+    <div class="chips wrapchips" id="cities" style="margin-top:8px"></div>
+    <h3 data-t="amount"></h3>
+    <div class="amount"><input id="amount" type="number" inputmode="decimal" placeholder="1000"></div>
+    <div class="chips" id="currencies" style="margin-top:8px"></div>
+    <div class="quote" id="quote"></div>
+    <div id="kyc" class="warn hidden"></div>
+  </div>
+
+  <div id="done" class="done hidden"><div class="em">🎫</div><h2 id="doneTitle"></h2><p id="doneText" style="color:var(--hint)"></p></div>
+  <div id="my" class="hidden"></div>
+</div>
+<button id="fallback" class="fallback hidden"></button>
+
+<script>
+const tg = window.Telegram ? window.Telegram.WebApp : null;
+const params = new URLSearchParams(location.search);
+const lang = (params.get('lang') || (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code || 'en')).startsWith('ru') ? 'ru' : 'en';
+const TXT = {
+  en: {service:'Service', where:'Where', amount:'Amount', newo:'New order', my:'My orders', send:'Send order',
+       get:'Approx. value', rate:'Indicative rate', fee:'Fee', note:'Indicative only. Your operator confirms the final rate.',
+       kyc:'Orders over $%s need ID verification. You can upload it in the bot (🪪 Verify ID).',
+       done:'Order %s created', doneText:'An operator will pick it up shortly. Updates arrive in the chat.',
+       none:'No orders yet', demo:'Preview mode: open this page from the Telegram bot to send an order.', choose:'Choose a country', live:'live'},
+  ru: {service:'Услуга', where:'Где', amount:'Сумма', newo:'Новая заявка', my:'Мои заявки', send:'Отправить заявку',
+       get:'Примерная стоимость', rate:'Ориентировочный курс', fee:'Комиссия', note:'Курс ориентировочный. Итоговый курс подтвердит оператор.',
+       kyc:'Для заявок свыше $%s нужна верификация. Загрузите документ в боте (🪪 Верификация).',
+       done:'Заявка %s создана', doneText:'Оператор скоро возьмёт её в работу. Обновления придут в чат.',
+       none:'Заявок пока нет', demo:'Режим просмотра: откройте страницу из Telegram-бота, чтобы отправить заявку.', choose:'Выберите страну', live:'онлайн'}
+}[lang];
+document.querySelectorAll('[data-t]').forEach(el => el.textContent = TXT[el.dataset.t]);
+document.getElementById('tabNew').textContent = TXT.newo;
+document.getElementById('tabMy').textContent = TXT.my;
+
+const initData = tg ? tg.initData : '';
+const S = {service:null, region:null, country:null, city:null, currency:null};
+let CAT = null;
+const $ = id => document.getElementById(id);
+const fmt = (v, d=2) => Number(v).toLocaleString(undefined, {maximumFractionDigits: d});
+const fb = $('fallback');
+
+if (tg) { tg.ready(); tg.expand(); }
+if (!initData) { $('demo').textContent = TXT.demo; $('demo').classList.remove('hidden'); }
+
+function chip(label, on, fn) { const b = document.createElement('button'); b.className = 'chip' + (on ? ' on' : ''); b.textContent = label; b.onclick = fn; return b; }
+function haptic() { try { tg && tg.HapticFeedback.selectionChanged(); } catch (e) {} }
+
+function render() {
+  const sv = $('services'); sv.innerHTML = '';
+  CAT.services.forEach(s => { const b = document.createElement('button'); b.className = 'tile' + (S.service === s.code ? ' on' : '');
+    b.innerHTML = '<span class="em">' + s.emoji + '</span>' + s.name; b.onclick = () => { S.service = s.code; haptic(); render(); }; sv.appendChild(b); });
+  const rg = $('regions'); rg.innerHTML = '';
+  CAT.regions.forEach(r => rg.appendChild(chip(r.name, S.region === r.key, () => { S.region = r.key; S.country = null; S.city = null; haptic(); render(); })));
+  const sel = $('country'); sel.innerHTML = '<option value="">' + TXT.choose + '</option>';
+  CAT.countries.filter(c => !S.region || c.region === S.region).forEach(c => {
+    const o = document.createElement('option'); o.value = c.code; o.textContent = c.flag + ' ' + c.name; if (c.code === S.country) o.selected = true; sel.appendChild(o); });
+  const ct = $('cities'); ct.innerHTML = '';
+  if (S.country) CAT.cities.filter(c => c.country_code === S.country).forEach(c => ct.appendChild(chip(c.name, S.city === c.id, () => { S.city = c.id; haptic(); render(); })));
+  const cur = $('currencies'); cur.innerHTML = '';
+  const country = CAT.countries.find(c => c.code === S.country);
+  const list = [...new Set([country ? country.currency : null, 'USD', 'EUR', 'USDT'].filter(Boolean))].filter(c => CAT.rates[c]);
+  if (!S.currency || !list.includes(S.currency)) S.currency = list[0];
+  list.forEach(c => cur.appendChild(chip(c, S.currency === c, () => { S.currency = c; haptic(); render(); })));
+  quote();
+}
+
+function quote() {
+  const amt = parseFloat($('amount').value);
+  const r = CAT.rates[S.currency];
+  const q = $('quote');
+  if (!r || !(amt > 0)) { q.innerHTML = '<div class="row"><span>' + TXT.note + '</span></div>'; $('kyc').classList.add('hidden'); updateButton(); return; }
+  const usd = amt / r.per_usdt;
+  q.innerHTML = '<div style="color:var(--hint);font-size:13px">' + TXT.get + '</div><div class="big">≈ $' + fmt(usd) + ' · ' + fmt(usd) + ' USDT</div>' +
+    '<div class="row"><span>' + TXT.rate + (r.live ? ' · ' + TXT.live : '') + '</span><span>' + fmt(r.per_usdt, 4) + ' ' + S.currency + '/USDT</span></div>' +
+    '<div class="row"><span>' + TXT.fee + '</span><span>' + r.fee + '%</span></div><div class="note">' + TXT.note + '</div>';
+  const k = $('kyc');
+  if (usd >= CAT.kyc_threshold) { k.textContent = TXT.kyc.replace('%s', fmt(CAT.kyc_threshold, 0)); k.classList.remove('hidden'); } else k.classList.add('hidden');
+  updateButton();
+}
+
+function ready() { return S.service && S.city && S.currency && parseFloat($('amount').value) > 0; }
+function updateButton() {
+  if (tg && initData) {
+    tg.MainButton.setText(TXT.send);
+    ready() ? tg.MainButton.show() : tg.MainButton.hide();
+  } else { fb.textContent = TXT.send; fb.classList.remove('hidden'); fb.disabled = !ready() || !initData; }
+}
+
+async function submit() {
+  if (!ready()) return;
+  if (tg) tg.MainButton.showProgress();
+  try {
+    const r = await fetch('/app/api/order', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({initData, service: S.service, city: S.city, currency: S.currency, amount: parseFloat($('amount').value)})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Error');
+    $('form').classList.add('hidden'); $('done').classList.remove('hidden');
+    $('doneTitle').textContent = TXT.done.replace('%s', d.code); $('doneText').textContent = TXT.doneText;
+    if (tg) { tg.MainButton.hide(); tg.HapticFeedback.notificationOccurred('success'); setTimeout(() => tg.close(), 2500); }
+    fb.classList.add('hidden');
+  } catch (e) { tg ? tg.showAlert(e.message) : alert(e.message); }
+  finally { if (tg) tg.MainButton.hideProgress(); }
+}
+
+async function loadMy() {
+  const box = $('my'); box.innerHTML = '';
+  if (!initData) { box.innerHTML = '<p style="color:var(--hint)">' + TXT.demo + '</p>'; return; }
+  const r = await fetch('/app/api/orders', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({initData})});
+  const d = await r.json();
+  if (!d.orders || !d.orders.length) { box.innerHTML = '<p style="color:var(--hint)">' + TXT.none + '</p>'; return; }
+  d.orders.forEach(o => { const el = document.createElement('div'); el.className = 'ord';
+    el.innerHTML = '<div class="top"><span>' + o.code + '</span><span>' + o.status_label + '</span></div><div class="sub">' +
+      o.service_label + ' · ' + (o.flag || '') + ' ' + (o.city || '') + ' · ' + fmt(o.amount) + ' ' + o.currency + ' · ' + o.created_at.slice(0, 16) + '</div>';
+    box.appendChild(el); });
+}
+
+$('tabNew').onclick = () => { $('tabNew').classList.add('on'); $('tabMy').classList.remove('on'); $('my').classList.add('hidden');
+  if ($('done').classList.contains('hidden')) $('form').classList.remove('hidden'); updateButton(); };
+$('tabMy').onclick = () => { $('tabMy').classList.add('on'); $('tabNew').classList.remove('on'); $('form').classList.add('hidden'); $('done').classList.add('hidden');
+  $('my').classList.remove('hidden'); if (tg) tg.MainButton.hide(); fb.classList.add('hidden'); loadMy(); };
+$('country').onchange = e => { S.country = e.target.value || null; S.city = null; const c = CAT.countries.find(x => x.code === S.country); if (c) S.region = c.region; render(); };
+$('amount').oninput = quote;
+if (tg) tg.MainButton.onClick(submit);
+fb.onclick = submit;
+
+fetch('/app/api/catalog?lang=' + lang).then(r => r.json()).then(d => { CAT = d; S.service = d.services[0].code; render(); });
+</script>
+</body>
+</html>

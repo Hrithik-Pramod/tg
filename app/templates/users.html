@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="top"><div><h1>Users &amp; roles</h1><div class="sub">Who can sign in to this dashboard. Link a Telegram id to require a login code from the bot (2-step login).</div></div></div>
+<div class="banner"><b>Owner</b>: everything. <b>Manager</b>: everything except this page and the staff-group setting. <b>Operator</b>: orders, support, clients and own shift; can't change rates, locations or limits, export data or see the audit log.
+To find a Telegram id, the person sends <span class="mono">/myid</span> to the bot.</div>
+<div class="grid">
+<div class="card" style="padding:4px 8px;overflow-x:auto"><table><thead><tr><th>User</th><th>Role</th><th>Telegram id (2FA)</th><th>Operator profile</th><th>Active</th><th>New password</th><th></th></tr></thead><tbody>
+{% for u in rows %}<tr><form method="post" action="/users/{{ u.id }}">
+<td><b>{{ u.username }}</b><div class="small muted">last login {{ (u.last_login or 'never')[:16] }}</div></td>
+<td><select name="role">{% for r in roles %}<option {{ 'selected' if r == u.role }}>{{ r }}</option>{% endfor %}</select></td>
+<td><input name="tg_id" value="{{ u.tg_id or '' }}" placeholder="off" style="width:120px"> {% if u.tg_id %}🔐{% endif %}</td>
+<td><select name="operator_id"><option value="">-</option>{% for op in ops %}<option value="{{ op.id }}" {{ 'selected' if op.id == u.operator_id }}>{{ op.name }}</option>{% endfor %}</select></td>
+<td><input type="checkbox" name="active" value="1" {{ 'checked' if u.active }}></td>
+<td><input name="password" type="password" placeholder="unchanged" style="width:120px"></td>
+<td><button class="btn sm">Save</button></td></form></tr>{% endfor %}</tbody></table></div>
+<div class="card" style="max-width:520px"><h2>Add user</h2><form method="post" action="/users">
+<input name="username" placeholder="Username" required style="width:100%;margin-bottom:8px">
+<input name="password" type="password" placeholder="Password (8+ characters)" required minlength="8" style="width:100%;margin-bottom:8px">
+<select name="role" style="width:100%;margin-bottom:8px">{% for r in roles %}<option {{ 'selected' if r == 'operator' }}>{{ r }}</option>{% endfor %}</select>
+<select name="operator_id" style="width:100%;margin-bottom:8px"><option value="">Link to operator profile (optional)</option>{% for op in ops %}<option value="{{ op.id }}">{{ op.name }}</option>{% endfor %}</select>
+<input name="tg_id" placeholder="Telegram id for 2FA (optional)" style="width:100%;margin-bottom:8px">
+<button class="btn pri">Create</button></form></div>
+</div>
+{% endblock %}

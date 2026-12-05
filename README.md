@@ -3,10 +3,15 @@
 A working demo for a cash withdrawal / cash ⇄ USDT exchange / bill payment / bank transfer service
 operating in 60+ countries. One Python process runs both:
 
-- **The Telegram bot** that clients use (orders, support chat, locations, rates, FAQ, ID upload), plus a
-  **staff panel inside a private Telegram group** (Accept / Assign / Reject buttons, reply-to-answer).
-- **A web admin dashboard** where the owner sees and manages everything: orders, statuses, support tickets,
-  clients and KYC, locations, rates and fees, operators, daily stats, audit log, CSV export.
+- **The Telegram bot** that clients use, in **English and Russian**: orders (chat wizard or a **Mini App** form
+  inside Telegram), support chat, locations, live rates, FAQ, ID upload, order history with **one-tap repeat**,
+  **star ratings** after each order, and a **referral link**.
+- **A staff panel inside a private Telegram group**: Accept / Assign / Reject buttons, reply-to-answer,
+  `/rate`, `/meet` (meeting time and place), `/shift`, `/team`, `/stats`, plus automatic alerts for orders
+  nobody picked up and reminders before meetings.
+- **A web admin dashboard** where the owner sees and manages everything: orders, statuses, meetings, support
+  tickets, clients and KYC, referrals, reviews, locations, live rates with markup, operators with shifts and
+  performance, revenue charts, audit log, CSV export, and **user accounts with roles and Telegram login codes**.
 
 Everything a staff member does in Telegram shows up in the dashboard, and everything done in the dashboard
 is pushed to Telegram (the client gets a message, the staff group card updates).
@@ -55,6 +60,28 @@ docker compose logs -f     # look for "Bot @your_bot is running"
   `docker compose exec cashdesk python -m app.seed --reset && docker compose restart`.
 - Run only **one** copy of the bot per token. Two instances polling the same token conflict.
 
+### Update an existing server
+```bash
+cd ~/cashdesk
+git pull
+cat .env.example     # compare with your .env and copy over any new settings you want (all are optional)
+docker compose up -d --build
+docker compose logs -f cashdesk
+```
+Your data is kept: new database columns are added automatically on start.
+
+### Turn on the Mini App (needs https)
+Telegram only opens Mini Apps from an https address. Two options:
+- **No domain (fastest):** `docker compose --profile tunnel up -d`, then
+  `docker compose logs tunnel | grep trycloudflare` shows an address like `https://xyz.trycloudflare.com`.
+  Put it in `.env` as `WEBAPP_URL=https://xyz.trycloudflare.com` and run `docker compose up -d cashdesk`.
+  The address changes if the tunnel container is recreated; just update `.env` again.
+- **Your own domain:** point it at the server, put Caddy or Nginx with HTTPS in front of port 8000, and set
+  `WEBAPP_URL=https://your.domain`.
+
+The bot then shows a **📱 Order in app** button and an **Order** menu button next to the chat input.
+The tunnel also makes the dashboard reachable over https; it stays protected by the login.
+
 ## 2. Connect Telegram
 
 ### a) Create the bot with BotFather
@@ -90,28 +117,38 @@ phone or Telegram Desktop.
 
 1. **The problem (30s).** "Today orders arrive as private messages to your personal account, across 60+
    countries. Nothing is tracked, staff can't share the load, and you can't see the numbers."
-2. **Client side (2 min).** On the phone, open the bot, press **Start**. Tap **💱 New order** → *Cash
+2. **Client side (2 min).** On the phone, open the bot, press **Start** and pick **Русский** to show the
+   bot speaks the clients' language (switch back with 🌐 at any time). If the Mini App is on, tap
+   **📱 Order in app** to show the form with the live quote, otherwise use the chat wizard: Tap **💱 New order** → *Cash
    withdrawal* → *Middle East* → *UAE* → *Dubai* → *AED* → type `4000`. Show the indicative quote and the
    confirmation, then confirm. The client gets ticket **ORD-xxxx** instantly.
 3. **Staff side (2 min).** The order card pops into the staff group. Tap **👤 Assign** → pick an operator,
    then **✅ Accept**. The client's phone buzzes: "accepted by Maria". Reply to the card with
    "Courier will be at the hotel lobby at 15:00" → the client receives it from the bot, not from a personal
-   account. Type `/rate ORD-xxxx 3.66` → the client gets the fixed rate. Tap **Complete**.
+   account. Type `/rate ORD-xxxx 3.66` → the client gets the fixed rate. Type
+   `/meet ORD-xxxx 15:00 Dubai Mall, main entrance` → the client gets the meeting card (and a reminder 30 min
+   before). Tap **Complete** → the client is asked for a star rating. Give 2 stars: the staff group gets a
+   "low rating" alert. Then in My orders, tap **🔁 Repeat** to re-order in one tap.
 4. **Owner dashboard (3 min).** On the laptop, the toast "New order ORD-xxxx" appeared. Walk through:
    - **Overview**: orders and volume per day, top countries, service mix, live queue with one-click actions.
    - **Orders**: filter by country/service/status, open the order you just made and show its **timeline**
      (every step, who did it, when). Click **Export CSV** to open it in Excel.
    - **Locations**: pause a city or add "Malaga" → it appears in the bot immediately. Show the
      **client requests** list ("Bali, Ubud please").
-   - **Rates & fees**: change a rate → new quotes in the bot use it right away.
+   - **Rates & fees**: live currencies follow the market with your markup; change a markup or a manual rate →
+     new quotes in the bot use it right away.
+   - **Operators & shifts**: who is on shift, volume, fee revenue, average handling time and rating per desk.
+   - **Reviews**: every rating and comment, with the 1 to 5 star breakdown.
+   - **Users & roles**: create a manager and an operator account; link a Telegram id so login needs a code
+     sent by the bot.
 5. **Support (1 min).** On the phone, just type "Hi, do you work in Batumi?". It appears in the staff group
    and in **Support** in the dashboard. Answer from the dashboard → it lands on the phone.
 6. **Compliance (1.5 min).** Create an order of `15000 USD`. The bot asks for ID verification and the
    staff card shows **🪪 KYC required**; **Accept is blocked** until the ID is approved. Tap **🪪 Verify ID**
    on the phone and send a photo; approve it in **Clients & KYC** (the image is shown there). Show the
    **Audit log**: every action by clients, staff and admins is recorded.
-7. **Close.** "This is a demo built in days. The full version can add your real rate feed, payments,
-   multiple languages (RU/EN), roles for each desk, and hosting on a server so it runs 24/7."
+7. **Close.** "Everything runs on one server in Docker. The full version can plug in your real USDT price
+   feed, payments, more languages and your exact compliance rules."
 
 No phone at hand? Use **⚡ Simulate incoming order** on the Overview page.
 
@@ -127,7 +164,17 @@ No phone at hand? Use **⚡ Simulate incoming order** on the Overview page.
 | Locations list + "request a new location" | ✅ | notified | manage countries/cities, requests |
 | KYC: ID upload, approve/reject, orders over threshold blocked until verified | ✅ | approve/reject | view ID, approve, limits, block |
 | Daily limit per client, flagged when exceeded | | flag | edit per client |
-| FAQ | ✅ | | edit text |
+| FAQ (EN + RU) | ✅ | | edit text in both languages |
+| English / Russian for clients (auto-detected, switchable) | ✅ | language shown on cards | language per client |
+| Mini App order form with live quote, "My orders" tab | ✅ (needs https) | marked 📱 | share of Mini App orders |
+| Repeat a past order in one tap | ✅ | | |
+| Star rating + comment after completion | ✅ | alert on ≤3 stars | Reviews page, rating per operator |
+| Referral link, friends counted | ✅ | | referrals per client |
+| Meeting time & place, reminder before | gets card + reminder | `/meet` | form on the order |
+| Stale-order alert (new order waiting > 10 min, tags on-shift staff) | | ✅ | red banner on Overview |
+| Operator shifts and KPIs | | `/shift`, `/team` | Operators & shifts |
+| Live market rates + markup per currency | quotes | | Rates & fees, refresh button |
+| Dashboard users: owner / manager / operator, Telegram login code (2FA) | | | Users & roles |
 | Broadcast to all clients | | | ✅ |
 | Daily summary | | `/stats` | Overview KPIs + "post summary" |
 | CSV export | | | ✅ (filters apply) |
@@ -145,11 +192,16 @@ No phone at hand? Use **⚡ Simulate incoming order** on the Overview page.
 | `DEFAULT_DAILY_LIMIT_USD` | Per-client daily limit before an order is flagged (default 10000, placeholder). |
 | `BLOCKED_COUNTRIES` | ISO codes hidden from the bot, e.g. `KP,IR`. |
 | `REVIEW_COUNTRIES` | ISO codes where every order is flagged for manual compliance review. |
+| `WEBAPP_URL` | Public https address of the app; turns on the Mini App. |
+| `LIVE_RATES`, `RATES_REFRESH_MIN` | Market rate updates on/off and how often (default every 15 min). |
+| `STALE_MINUTES` | Alert the staff group when a new order waits this long (default 10). |
+| `MEETING_REMINDER_MIN`, `TIMEZONE` | Meeting reminder lead time and the time zone meeting times are in. |
+| `REFERRAL_BONUS_TEXT` | What the referral message promises. Set it to the real offer. |
 
 Reset the sample data: stop the app, then `python -m app.seed --reset`.
 
-Run the offline bot test (fakes Telegram, drives a full order + support + KYC flow):
-`python -m tests.test_bot_offline`
+Run the offline tests (they fake Telegram and drive full flows):
+`python -m tests.test_bot_offline` and `python -m tests.test_web`
 
 ## 6. Project layout
 
@@ -157,7 +209,12 @@ Run the offline bot test (fakes Telegram, drives a full order + support + KYC fl
 run.py                 starts dashboard + bot together (uvicorn)
 app/config.py          settings from .env
 app/db.py              SQLite schema and data helpers (orders, tickets, clients, audit...)
-app/bot.py             Telegram bot: client menu, order wizard, staff group panel, support relay, KYC
+app/bot.py             Telegram bot: client menu, order wizard, staff group panel, support relay, KYC,
+                       reviews, referrals, meetings, shifts, background alerts
+app/i18n.py            client texts in English and Russian
+app/webapp.py          Telegram Mini App API (signed initData check)
+app/rates.py           live market rates + markup
+app/users.py           dashboard accounts, roles, password hashing
 app/web.py             FastAPI dashboard routes
 app/seed.py            countries/cities, mock rates, sample clients/orders/tickets
 app/templates/         dashboard pages (Jinja2)
@@ -173,10 +230,11 @@ SQLite. No external services besides Telegram.
 
 - **Hosting:** a small VPS with HTTPS in front of the dashboard (e.g. Caddy/Nginx), webhook instead of polling,
   PostgreSQL instead of SQLite, daily backups.
-- **Security:** per-staff dashboard accounts and roles, 2FA, KYC files encrypted at rest with a retention
-  policy, only staff-group admins allowed to press buttons.
+- **Security:** KYC files encrypted at rest with a retention policy, only staff-group admins allowed to
+  press buttons, rate limiting on the login page.
 - **Compliance:** cash and crypto exchange businesses usually need a licence and an AML/KYC programme in each
   jurisdiction, and some countries on the list are under international sanctions. The thresholds, limits
   and country lists here are placeholders; the real rules have to come from the business and its legal advisers.
-- **Rates:** connect a live USDT price source (exchange API) and add the margin per city.
-- **Languages:** Russian/English (and more) for the client side.
+- **Rates:** the demo uses a free FX API with USDT = 1 USD. Production would use a real USDT order book
+  (e.g. an exchange P2P/OTC price) and margins per city.
+- **More languages:** add a column to `app/i18n.py`.

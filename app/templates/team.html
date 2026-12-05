@@ -1,8 +1,16 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="top"><div><h1>Operators</h1><div class="sub">Staff who can be assigned to orders from the staff group or this panel.</div></div></div>
-<div class="grid g-main"><div class="card" style="padding:4px 8px"><table><thead><tr><th>Name</th><th>Telegram</th><th class="num">Active orders</th><th class="num">Completed (7d)</th><th class="num">All time</th><th></th></tr></thead><tbody>
-{% for r in rows %}<tr style="{{ 'opacity:.5' if not r.active }}"><td><b>{{ r.name }}</b></td><td>@{{ r.tg_username }}</td><td class="num">{{ r.n_active or 0 }}</td><td class="num">{{ r.n_week or 0 }}</td><td class="num">{{ r.n_total }}</td>
-<td><form method="post" action="/team/{{ r.id }}/toggle" class="inline"><button class="btn sm">{{ 'Deactivate' if r.active else 'Activate' }}</button></form></td></tr>{% endfor %}</tbody></table></div>
-<div class="card" style="align-self:start"><h2>Add operator</h2><form method="post" action="/team"><input name="name" placeholder="Name / desk" required style="width:100%;margin-bottom:8px"><input name="tg_username" placeholder="@telegram" style="width:100%;margin-bottom:8px"><button class="btn pri">Add</button></form></div></div>
+<div class="top"><div><h1>Operators &amp; shifts</h1><div class="sub">Who is working now and how each desk performs. Staff can also type <span class="mono">/shift</span> in the staff group.</div></div></div>
+<div class="grid"><div class="card" style="padding:4px 8px;overflow-x:auto"><table><thead><tr><th>Operator</th><th>Shift</th><th class="num">Active now</th><th class="num">Done · 30d</th><th>Volume · 30d</th><th class="num">Fee rev. · 30d</th><th class="num">Avg. time</th><th class="num">Rating</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr style="{{ 'opacity:.5' if not r.active }}"><td><b>{{ r.name }}</b><div class="small muted">@{{ r.tg_username }}</div></td>
+<td>{% if r.on_shift %}<span class="pill kyc-verified">🟢 On shift</span><div class="small muted">since {{ (r.shift_started or '')[5:16] }}</div>{% else %}<span class="pill st-closed">Off</span>{% endif %}</td>
+<td class="num">{{ r.n_active or 0 }}</td><td class="num">{{ r.n_30 or 0 }}</td>
+<td style="min-width:140px"><div class="hbar" style="grid-template-columns:1fr 70px;padding:0" data-tip="{{ r.name }}: {{ (r.vol_30 or 0)|money }}"><div class="track"><div class="fill" style="width:{{ (100 * (r.vol_30 or 0) / mx)|round(1) }}%"></div></div><div class="v">{{ (r.vol_30 or 0)|money }}</div></div></td>
+<td class="num">{{ (r.rev_30 or 0)|money }}</td>
+<td class="num">{{ (r.avg_min|round|int ~ ' min') if r.avg_min else '-' }}</td>
+<td class="num">{% if r.n_rated %}<span class="stars">★</span> {{ '%.1f'|format(r.rating) }} <span class="small muted">({{ r.n_rated }})</span>{% else %}-{% endif %}</td>
+<td><div class="actions"><form method="post" action="/team/{{ r.id }}/shift" class="inline"><button class="btn sm">{{ 'End shift' if r.on_shift else 'Start shift' }}</button></form>
+{% if is_mgr %}<form method="post" action="/team/{{ r.id }}/toggle" class="inline"><button class="btn sm">{{ 'Deactivate' if r.active else 'Activate' }}</button></form>{% endif %}</div></td></tr>{% endfor %}</tbody></table></div>
+{% if is_mgr %}<div class="card" style="max-width:520px"><h2>Add operator</h2><form method="post" action="/team"><input name="name" placeholder="Name / desk" required style="width:100%;margin-bottom:8px"><input name="tg_username" placeholder="@telegram" style="width:100%;margin-bottom:8px"><button class="btn pri">Add</button></form>
+<p class="small muted">On-shift operators are listed first when assigning an order and get tagged when a new order waits more than {{ config.STALE_MINUTES }} min.</p></div>{% endif %}</div>
 {% endblock %}

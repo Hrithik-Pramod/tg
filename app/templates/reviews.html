@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}
+{% block content %}
+<div class="top"><div><h1>Reviews</h1><div class="sub">Clients rate each completed order in the bot. Ratings of 3 or less are flagged in the staff group.</div></div></div>
+<div class="grid g-main">
+  <div class="card" style="padding:4px 8px"><table><thead><tr><th>Order</th><th>Rating</th><th>Comment</th><th>Client</th><th>Operator</th><th>Location</th></tr></thead><tbody>
+  {% for o in rows %}<tr><td><a href="/orders/{{ o.id }}">{{ o.code }}</a><div class="small muted">{{ o.updated_at[:10] }}</div></td>
+  <td class="stars" style="white-space:nowrap">{{ '★' * o.rating }}{{ '☆' * (5 - o.rating) }}</td><td>{{ o.review or '' }}</td>
+  <td>{{ m.client(o) }}</td><td class="small">{{ o.operator_name or '-' }}</td><td>{{ o.country_flag }} {{ o.city_name }}</td></tr>
+  {% else %}<tr><td colspan="6" class="empty">No reviews yet</td></tr>{% endfor %}</tbody></table></div>
+  <div class="card" style="align-self:start"><h2>Average {{ '%.2f'|format(avg.a) if avg.a else '-' }} <span class="stars">★</span> <span class="muted small">· {{ avg.n }} ratings</span></h2>
+    {% set total = avg.n or 1 %}
+    {% for st in [5,4,3,2,1] %}<a href="?stars={{ st }}" style="color:inherit;text-decoration:none"><div class="hbar" style="grid-template-columns:60px 1fr 50px" data-tip="{{ st }} stars: {{ dist.get(st, 0) }}">
+      <div>{{ st }} <span class="stars">★</span></div><div class="track"><div class="fill" style="width:{{ (100 * dist.get(st, 0) / total)|round(1) }}%"></div></div><div class="v">{{ dist.get(st, 0) }}</div></div></a>{% endfor %}
+    {% if stars %}<p class="small"><a href="/reviews">Show all</a></p>{% endif %}
+  </div>
+</div>
+{% endblock %}

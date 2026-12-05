@@ -14,16 +14,18 @@
       <a href="/orders" class="{{ 'on' if active in ('orders','order_detail') }}"><span class="ico">📦</span>Orders<span class="badge" data-count="new_orders"></span></a>
       <a href="/tickets" class="{{ 'on' if active=='tickets' }}"><span class="ico">💬</span>Support<span class="badge" data-count="open_tickets"></span></a>
       <a href="/clients" class="{{ 'on' if active=='clients' }}"><span class="ico">👥</span>Clients &amp; KYC<span class="badge" data-count="kyc_pending"></span></a>
+      <a href="/reviews" class="{{ 'on' if active=='reviews' }}"><span class="ico">⭐</span>Reviews</a>
       <a href="/locations" class="{{ 'on' if active=='locations' }}"><span class="ico">📍</span>Locations<span class="badge" data-count="loc_new"></span></a>
       <a href="/rates" class="{{ 'on' if active=='rates' }}"><span class="ico">💹</span>Rates &amp; fees</a>
-      <a href="/team" class="{{ 'on' if active=='team' }}"><span class="ico">🧑‍💼</span>Operators</a>
-      <a href="/audit" class="{{ 'on' if active=='audit' }}"><span class="ico">🧾</span>Audit log</a>
-      <a href="/settings" class="{{ 'on' if active=='settings' }}"><span class="ico">⚙️</span>Settings</a>
+      <a href="/team" class="{{ 'on' if active=='team' }}"><span class="ico">🧑‍💼</span>Operators &amp; shifts</a>
+      {% if is_mgr %}<a href="/audit" class="{{ 'on' if active=='audit' }}"><span class="ico">🧾</span>Audit log</a>
+      <a href="/settings" class="{{ 'on' if active=='settings' }}"><span class="ico">⚙️</span>Settings</a>{% endif %}
+      {% if role == 'owner' %}<a href="/users" class="{{ 'on' if active=='users' }}"><span class="ico">🔐</span>Users &amp; roles</a>{% endif %}
     </nav>
     <div class="foot">
       <div><span class="dot {{ 'on' if bot_on else 'off' }}"></span>Bot {{ ('@' ~ bot_username) if bot_on and bot_username else ('online' if bot_on else 'offline (demo mode)') }}</div>
       <div style="margin-top:4px"><span class="dot {{ 'on' if staff_chat else 'off' }}"></span>Staff group {{ 'connected' if staff_chat else 'not set' }}</div>
-      <div style="margin-top:10px">Signed in as {{ user }} · <a href="/logout" style="color:#9cc8ff">Log out</a></div>
+      <div style="margin-top:10px">Signed in as {{ user }} <span class="pill st-closed" style="font-size:11px">{{ role }}</span> · <a href="/logout" style="color:#9cc8ff">Log out</a></div>
     </div>
   </aside>
   <main class="main">

@@ -90,9 +90,14 @@ async def main():
     await go(msg(STAFF_CHAT, "/bindstaff", STAFF_USER))
     assert db.staff_chat_id() == STAFF_CHAT, "bind staff"
     await go(msg(CLIENT, "/start"))
+    assert "language" in last_text(CLIENT).lower()
+    await go(cb("lang:ru"))
+    assert "Добро пожаловать" in last_text(CLIENT)
+    await go(msg(CLIENT, "🌐 Язык"))
+    await go(cb("lang:en"))
     assert "Welcome" in last_text(CLIENT)
     # order flow
-    await go(msg(CLIENT, bot.M_NEW))
+    await go(msg(CLIENT, bot.t("m_new", "en")))
     await go(cb("no:svc:cash_withdrawal"))
     await go(cb("no:reg:2"))  # Middle East
     await go(cb("no:cty:AE"))
@@ -125,9 +130,45 @@ async def main():
     assert db.get_order(o["id"])["final_rate"] == 3.66
     await go(msg(STAFF_CHAT, "Courier at 15:00", STAFF_USER, reply_to=o["staff_msg_id"]))
     assert "Courier" in last_text(CLIENT)
+    await go(msg(STAFF_CHAT, f"/meet {o['code']} 23:59 Marina Mall entrance", STAFF_USER))
+    assert db.get_order(o["id"])["meet_place"] == "Marina Mall entrance" and "Marina Mall" in last_text(CLIENT)
     await go(cb(f"o:{o['id']}:progress", STAFF_CHAT, STAFF_USER, o["staff_msg_id"]))
     await go(cb(f"o:{o['id']}:complete", STAFF_CHAT, STAFF_USER, o["staff_msg_id"]))
-    assert db.get_order(o["id"])["status"] == "completed" and "completed" in last_text(CLIENT)
+    assert db.get_order(o["id"])["status"] == "completed"
+    assert "How was your experience" in last_text(CLIENT), last_text(CLIENT)
+    await go(cb(f"rv:{o['id']}:2"))
+    assert "Low rating" in last_text(STAFF_CHAT)
+    await go(msg(CLIENT, "Courier was late"))
+    assert db.get_order(o["id"])["review"] == "Courier was late"
+    # repeat order
+    await go(msg(CLIENT, bot.t("m_my", "en")))
+    await go(cb(f"rep:{o['id']}"))
+    assert "confirm" in last_text(CLIENT).lower()
+    await go(cb("no:ok:1"))
+    assert db.q1("SELECT COUNT(*) n FROM orders")["n"] == 2
+    # shifts
+    await go(msg(STAFF_CHAT, "/shift", STAFF_USER))
+    assert "on shift" in last_text(STAFF_CHAT)
+    await go(msg(STAFF_CHAT, "/team", STAFF_USER))
+    # stale order alert
+    db.ex("UPDATE orders SET created_at=datetime('now','-30 minutes'), stale_alerted=0 WHERE status='new'")
+    await bot.check_stale_orders()
+    assert "waiting over" in last_text(STAFF_CHAT)
+    # meeting reminder
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    soon = (datetime.now(ZoneInfo("UTC")) + timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M")
+    o2 = db.q1("SELECT id FROM orders WHERE status='new'")
+    db.ex("UPDATE orders SET status='accepted', meet_time=?, meet_place='Lobby', meet_reminded=0 WHERE id=?", (soon, o2["id"]))
+    await bot.check_meeting_reminders()
+    assert "Reminder" in last_text(CLIENT), last_text(CLIENT)
+    # referral
+    await go(msg(CLIENT, bot.t("m_ref", "en")))
+    assert "?start=ref_" in last_text(CLIENT)
+    code = db.client_by_tg(CLIENT)["ref_code"]
+    FRIEND = 5550009
+    await go(msg(FRIEND, f"/start ref_{code}", FRIEND))
+    assert db.client_by_tg(FRIEND)["ref_by"] == db.client_by_tg(CLIENT)["id"]
     # support relay
     await go(msg(CLIENT, "Hello, where is the office?"))
     t = db.q1("SELECT * FROM tickets ORDER BY id DESC LIMIT 1")
@@ -140,13 +181,13 @@ async def main():
     await go(cb(f"t:{t['id']}:close", STAFF_CHAT, STAFF_USER))
     assert db.q1("SELECT status FROM tickets WHERE id=?", (t["id"],))["status"] == "closed"
     # locations + request
-    await go(msg(CLIENT, bot.M_LOC))
+    await go(msg(CLIENT, bot.t("m_loc", "en")))
     await go(cb("loc:reg:0"))
     await go(cb("loc:req:0"))
     await go(msg(CLIENT, "Spain, Malaga"))
     assert db.q1("SELECT text FROM location_requests")["text"] == "Spain, Malaga"
     # rates, faq, my orders, stats
-    for b in (bot.M_RATES, bot.M_FAQ, bot.M_MY, bot.M_KYC):
+    for b in [bot.t(k, "en") for k in ("m_rates", "m_faq", "m_my", "m_kyc")]:
         await go(msg(CLIENT, b))
     await go(msg(STAFF_CHAT, "/stats", STAFF_USER))
     assert "Last 24 hours" in last_text(STAFF_CHAT)

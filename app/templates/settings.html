@@ -6,7 +6,10 @@
     <dl class="kv"><dt>Bot</dt><dd><span class="dot {{ 'on' if bot_on else 'off' }}"></span>{{ ('@' ~ bot_username) if bot_on else 'Offline: set BOT_TOKEN in .env and restart' }}</dd>
     <dt>Staff group id</dt><dd>{{ staff_chat or 'Not set' }}</dd></dl>
     <p class="small muted">Easiest: add the bot to your private staff group and type <span class="mono">/bindstaff</span> there. Or paste the chat id:</p>
-    <form method="post" action="/settings/staff-chat" class="actions"><input name="chat_id" value="{{ staff_chat or '' }}" placeholder="-100..."><button class="btn">Save</button></form>
+    {% if role == 'owner' %}<form method="post" action="/settings/staff-chat" class="actions"><input name="chat_id" value="{{ staff_chat or '' }}" placeholder="-100..."><button class="btn">Save</button></form>{% endif %}
+    <dl class="kv" style="margin-top:12px"><dt>Mini App</dt><dd>{{ (config.WEBAPP_URL ~ '/app') if config.WEBAPP_URL.startswith('https://') else 'Off: set WEBAPP_URL to an https address' }}</dd>
+    <dt>Live rates</dt><dd>{{ 'On, every %d min'|format(config.RATES_REFRESH_MIN) if config.LIVE_RATES else 'Off' }}</dd>
+    <dt>Alerts</dt><dd>New order waiting &gt; {{ config.STALE_MINUTES }} min · meeting reminder {{ config.MEETING_REMINDER_MIN }} min before ({{ config.TIMEZONE }})</dd></dl>
     <form method="post" action="/settings/daily-summary" style="margin-top:12px"><button class="btn">📊 Post today's summary to the staff group</button></form>
   </div>
   <div class="card"><h2>Compliance rules</h2>
@@ -19,7 +22,8 @@
     <p class="small muted">Sends a Telegram message to all {{ real_clients }} real (non-sample) clients, e.g. new city or holiday hours.</p>
     <form method="post" action="/settings/broadcast" onsubmit="return confirm('Send to all clients?')"><textarea name="text" required placeholder="📍 New location: we now serve Malaga, Spain!"></textarea><button class="btn pri" style="margin-top:8px">Send broadcast</button></form></div>
   <div class="card"><h2>FAQ shown in the bot</h2>
-    <form method="post" action="/settings/faq">{% for f in faq %}<input name="q_{{ f.id }}" value="{{ f.question }}" style="width:100%;font-weight:600;margin-top:8px"><textarea name="a_{{ f.id }}" style="min-height:50px;margin-top:4px">{{ f.answer }}</textarea>{% endfor %}
+    <form method="post" action="/settings/faq">{% for f in faq %}<input name="q_{{ f.id }}" value="{{ f.question }}" style="width:100%;font-weight:600;margin-top:12px"><textarea name="a_{{ f.id }}" style="min-height:50px;margin-top:4px">{{ f.answer }}</textarea>
+      <input name="qru_{{ f.id }}" value="{{ f.question_ru or '' }}" placeholder="🇷🇺 Вопрос" style="width:100%;margin-top:4px"><textarea name="aru_{{ f.id }}" placeholder="🇷🇺 Ответ" style="min-height:40px;margin-top:4px">{{ f.answer_ru or '' }}</textarea>{% endfor %}
       <input name="new_q" placeholder="New question" style="width:100%;margin-top:12px"><textarea name="new_a" placeholder="Answer" style="min-height:50px;margin-top:4px"></textarea>
       <p class="small muted">Clear a question to delete it.</p><button class="btn pri">Save FAQ</button></form></div>
 </div>

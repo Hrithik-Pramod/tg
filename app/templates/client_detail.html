@@ -1,28 +1,32 @@
 {% extends "base.html" %}{% import "_macros.html" as m %}
 {% block content %}
-<div class="top"><div><h1>{{ c.full_name }} {{ m.kyc(c.kyc_status) }}</h1><div class="sub">{{ ('@' ~ c.username) if c.username }} · client since {{ c.created_at[:10] }} · {{ stats.n }} orders · {{ stats.vol|money }} completed</div></div>
+<div class="top"><div><h1>{{ c.full_name }} {{ m.kyc(c.kyc_status) }}</h1><div class="sub">{{ ('@' ~ c.username) if c.username }} · {{ (c.lang or 'en')|upper }} · client since {{ c.created_at[:10] }} · {{ stats.n }} orders · {{ stats.vol|money }} completed</div></div>
 <div class="right"><a class="btn" href="/clients">← Clients</a></div></div>
 <div class="grid g-main">
   <div class="grid" style="align-content:start">
     <div class="card" style="padding:4px 8px"><table><thead><tr><th>Order</th><th>Service</th><th>Location</th><th class="num">Amount</th><th>Status</th><th>Created</th></tr></thead><tbody>
     {% for o in orders %}<tr><td><a href="/orders/{{ o.id }}">{{ o.code }}</a></td><td>{{ m.svc(o.service) }}</td><td>{{ o.country_flag }} {{ o.city_name }}</td><td class="num">{{ o.amount|fmt }} {{ o.currency }}</td><td>{{ m.status(o.status) }}</td><td class="small">{{ o.created_at[:16] }}</td></tr>{% else %}<tr><td colspan="6" class="empty">No orders</td></tr>{% endfor %}</tbody></table></div>
     <div class="card"><h2>Tickets</h2>{% for t in tickets %}<div style="padding:4px 0"><a href="/tickets/{{ t.id }}">{{ t.code }}</a> · {{ t.subject }} {{ m.tstatus(t.status) }}</div>{% else %}<div class="muted">No tickets</div>{% endfor %}</div>
+    <div class="card"><h2>Referrals</h2>
+      {% if ref_by %}<p>Invited by <a href="/clients/{{ ref_by.id }}">{{ ref_by.full_name }}</a></p>{% endif %}
+      {% for r in refs %}<div style="padding:3px 0"><a href="/clients/{{ r.id }}">{{ r.full_name }}</a> <span class="small muted">joined {{ r.created_at[:10] }}</span></div>{% else %}<div class="muted small">Hasn't invited anyone yet.</div>{% endfor %}
+    </div>
     <div class="card"><h2>Compliance log</h2>{% for l in logs %}<div class="small" style="padding:3px 0">{{ l.created_at }} · <b>{{ l.action }}</b> by {{ l.actor }} {{ l.details }}</div>{% else %}<div class="muted small">No entries yet</div>{% endfor %}</div>
   </div>
   <div class="grid" style="align-content:start">
     <div class="card"><h2>ID verification (KYC)</h2>
       {% if c.kyc_file %}<img class="kyc-img" src="/kyc-file/{{ c.id }}" alt="ID document">{% else %}<div class="muted small" style="margin-bottom:10px">{% if c.tg_id < 0 %}Sample client: no document on file.{% else %}No document uploaded yet.{% endif %}</div>{% endif %}
-      <div class="actions" style="margin-top:10px">
+      {% if is_mgr %}<div class="actions" style="margin-top:10px">
         <form method="post" action="/clients/{{ c.id }}/kyc" class="inline"><input type="hidden" name="action" value="approve"><button class="btn good">✓ Approve</button></form>
         <form method="post" action="/clients/{{ c.id }}/kyc" class="inline"><input type="hidden" name="action" value="reject"><button class="btn bad">✕ Reject</button></form>
-      </div></div>
+      </div>{% endif %}</div>
     <div class="card"><h2>Limits &amp; notes</h2>
       <form method="post" action="/clients/{{ c.id }}/update">
         <label class="small muted">Daily limit (USD) · used today {{ today|money }}</label>
         <input name="daily_limit_usd" type="number" step="any" value="{{ c.daily_limit_usd }}" style="width:100%;margin:4px 0 10px">
         <label class="small muted">Internal notes</label><textarea name="notes">{{ c.notes or '' }}</textarea>
         <label style="display:block;margin:8px 0"><input type="checkbox" name="blocked" value="1" {{ 'checked' if c.blocked }}> Block this client from new orders</label>
-        <button class="btn pri">Save</button></form></div>
+        {% if is_mgr %}<button class="btn pri">Save</button>{% endif %}</form></div>
   </div>
 </div>
 {% endblock %}

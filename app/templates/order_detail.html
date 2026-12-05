@@ -11,6 +11,9 @@
         <dt>Indicative rate</dt><dd>{{ o.quote_rate or '-' }} {{ o.currency }}/USDT · fee {{ o.fee_pct }}% <span class="small muted">(mock rate table)</span></dd>
         <dt>Final rate</dt><dd>{{ o.final_rate or 'not fixed yet' }}</dd>
         <dt>Operator</dt><dd>{{ o.operator_name or 'Unassigned' }}</dd>
+        <dt>Meeting</dt><dd>{% if o.meet_time or o.meet_place %}🕒 {{ o.meet_time }} <span class="muted small">{{ config.TIMEZONE }}</span> · 📍 {{ o.meet_place }}{% else %}<span class="muted">Not set</span>{% endif %}</dd>
+        <dt>Channel</dt><dd>{{ '📱 Mini App' if o.source == 'webapp' else '💬 Bot chat' }} · client language {{ (o.lang or 'en')|upper }}</dd>
+        {% if o.rating %}<dt>Client rating</dt><dd><span class="stars">{{ '★' * o.rating }}{{ '☆' * (5 - o.rating) }}</span>{% if o.review %} · “{{ o.review }}”{% endif %}</dd>{% endif %}
         <dt>Compliance</dt><dd>{{ m.flags(o.flags) or 'No flags' }}</dd>
         <dt>Client</dt><dd><a href="/clients/{{ client.id }}">{{ m.client(client) }}</a> · {{ client.full_name }} · {{ m.kyc(client.kyc_status) }}</dd>
       </dl>
@@ -29,6 +32,12 @@
       </form></div>
     <div class="card"><h2>Assign operator</h2>
       <form method="post" action="/orders/{{ o.id }}/assign" class="actions"><select name="operator_id">{% for op in ops %}<option value="{{ op.id }}" {{ 'selected' if op.id==o.operator_id }}>{{ op.name }}</option>{% endfor %}</select><button class="btn">Assign</button></form></div>
+    <div class="card"><h2>Meeting / cash point</h2>
+      <form method="post" action="/orders/{{ o.id }}/meet">
+        <input name="when" type="datetime-local" value="{{ (o.meet_time or '')|replace(' ', 'T') }}" style="width:100%;margin-bottom:8px">
+        <input name="place" value="{{ o.meet_place or '' }}" placeholder="e.g. Marina Mall, main entrance" style="width:100%;margin-bottom:8px">
+        <div class="small muted" style="margin-bottom:8px">Time zone {{ config.TIMEZONE }}. The client gets the details now and a reminder {{ config.MEETING_REMINDER_MIN }} min before.</div>
+        <button class="btn">📌 Save &amp; send to client</button></form></div>
     <div class="card"><h2>Fix final rate</h2>
       <form method="post" action="/orders/{{ o.id }}/rate" class="actions"><input name="rate" type="number" step="any" value="{{ o.final_rate or o.quote_rate }}" style="width:130px"> <span class="muted" style="align-self:center">{{ o.currency }}/USDT</span><button class="btn">Confirm rate</button></form></div>
     <div class="card"><h2>Message the client</h2>

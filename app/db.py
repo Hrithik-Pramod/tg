@@ -125,6 +125,17 @@ CREATE TABLE IF NOT EXISTS audit_log (
     details TEXT,
     created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE,
+    pw_hash TEXT,
+    role TEXT DEFAULT 'operator',            -- owner | manager | operator
+    tg_id INTEGER,                           -- if set, login needs a code sent by the bot (2FA)
+    operator_id INTEGER,                     -- optional link to operators table
+    active INTEGER DEFAULT 1,
+    created_at TEXT,
+    last_login TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
 CREATE INDEX IF NOT EXISTS idx_msgs_ticket ON ticket_messages(ticket_id);
@@ -182,8 +193,35 @@ def tx():
         raise
 
 
+# columns added after v1; applied to existing databases on start
+MIGRATIONS = [
+    ("clients", "lang", "TEXT DEFAULT 'en'"),
+    ("clients", "ref_by", "INTEGER"),
+    ("clients", "ref_code", "TEXT"),
+    ("orders", "meet_place", "TEXT"),
+    ("orders", "meet_time", "TEXT"),
+    ("orders", "meet_reminded", "INTEGER DEFAULT 0"),
+    ("orders", "rating", "INTEGER"),
+    ("orders", "review", "TEXT"),
+    ("orders", "stale_alerted", "INTEGER DEFAULT 0"),
+    ("orders", "source", "TEXT DEFAULT 'bot'"),
+    ("orders", "completed_at", "TEXT"),
+    ("rates", "mode", "TEXT DEFAULT 'manual'"),   # manual | live
+    ("rates", "market", "REAL"),                  # last market rate per 1 USD(T)
+    ("rates", "markup_pct", "REAL DEFAULT 1.0"),  # our spread vs market
+    ("operators", "on_shift", "INTEGER DEFAULT 0"),
+    ("operators", "shift_started", "TEXT"),
+    ("faq", "question_ru", "TEXT"),
+    ("faq", "answer_ru", "TEXT"),
+]
+
+
 def init():
     get().executescript(SCHEMA)
+    for table, col, decl in MIGRATIONS:
+        cols = [r["name"] for r in get().execute(f"PRAGMA table_info({table})")]
+        if col not in cols:
+            get().execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     get().commit()
 
 
@@ -227,13 +265,19 @@ def audit(actor: str, action: str, entity: str, entity_id, details: str = ""):
 
 # ---------- clients ----------
 
-def upsert_client(tg_id: int, username: str | None, full_name: str) -> sqlite3.Row:
+def upsert_client(tg_id: int, username: str | None, full_name: str, lang: str | None = None) -> sqlite3.Row:
     r = q1("SELECT * FROM clients WHERE tg_id=?", (tg_id,))
     if r:
         ex("UPDATE clients SET username=?, full_name=? WHERE id=?", (username, full_name, r["id"]))
     else:
-        ex("INSERT INTO clients(tg_id,username,full_name,daily_limit_usd,created_at) VALUES(?,?,?,?,?)",
-           (tg_id, username, full_name, config.DEFAULT_DAILY_LIMIT_USD, now()))
+        import secrets
+        ex("INSERT INTO clients(tg_id,username,full_name,daily_limit_usd,created_at,ref_code,lang) "
+           "VALUES(?,?,?,?,?,?,?)",
+           (tg_id, username, full_name, config.DEFAULT_DAILY_LIMIT_USD, now(), secrets.token_hex(4), lang or "en"))
+    return q1("SELECT * FROM clients WHERE tg_id=?", (tg_id,))
+
+
+def client_by_tg(tg_id: int):
     return q1("SELECT * FROM clients WHERE tg_id=?", (tg_id,))
 
 
@@ -281,15 +325,16 @@ def compliance_flags(client, country_code: str, usd_value: float | None) -> list
     return flags
 
 
-def create_order(client, service, country_code, city_id, amount, currency, actor="client") -> sqlite3.Row:
+def create_order(client, service, country_code, city_id, amount, currency, actor="client",
+                 source="bot") -> sqlite3.Row:
     rate, fee, usd = quote(currency, amount)
     flags = compliance_flags(client, country_code, usd)
     code = next_code("ORD", "orders")
     ts = now()
     oid = ex("""INSERT INTO orders(code,client_id,service,country_code,city_id,amount,currency,quote_rate,fee_pct,
-                usd_value,status,flags,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                usd_value,status,flags,created_at,updated_at,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
              (code, client["id"], service, country_code, city_id, amount, currency, rate, fee, usd, "new",
-              ",".join(flags), ts, ts))
+              ",".join(flags), ts, ts, source))
     ex("INSERT INTO order_events(order_id,status,actor,note,created_at) VALUES(?,?,?,?,?)",
        (oid, "new", actor, "Order created" + (f" · flags: {', '.join(flags)}" if flags else ""), ts))
     audit(actor, "order.create", "order", code, f"{amount} {currency} {service}")
@@ -297,7 +342,7 @@ def create_order(client, service, country_code, city_id, amount, currency, actor
 
 
 def get_order(oid: int):
-    return q1("""SELECT o.*, c.username, c.full_name, c.tg_id, c.kyc_status, ci.name AS city_name,
+    return q1("""SELECT o.*, c.username, c.full_name, c.tg_id, c.kyc_status, c.lang, ci.name AS city_name,
                  co.name AS country_name, co.flag AS country_flag, op.name AS operator_name
                  FROM orders o LEFT JOIN clients c ON c.id=o.client_id
                  LEFT JOIN cities ci ON ci.id=o.city_id
@@ -313,6 +358,8 @@ def get_order_by_code(code: str):
 def set_order_status(oid: int, status: str, actor: str, note: str = ""):
     ts = now()
     ex("UPDATE orders SET status=?, updated_at=? WHERE id=?", (status, ts, oid))
+    if status == "completed":
+        ex("UPDATE orders SET completed_at=? WHERE id=?", (ts, oid))
     ex("INSERT INTO order_events(order_id,status,actor,note,created_at) VALUES(?,?,?,?,?)",
        (oid, status, actor, note, ts))
     audit(actor, "order.status", "order", oid, status + (f" · {note}" if note else ""))
@@ -326,21 +373,30 @@ def assign_order(oid: int, operator_id: int, actor: str):
     audit(actor, "order.assign", "order", oid, op["name"] if op else str(operator_id))
 
 
-def order_summary(o) -> str:
-    emoji, sname = SERVICES.get(o["service"], ("•", o["service"]))
+def order_summary(o, lang: str | None = None) -> str:
+    """Order card text. lang=None gives the English staff version."""
+    from . import i18n
+    L = lang or "en"
+    ru = L == "ru"
+    emoji = SERVICES.get(o["service"], ("•", ""))[0]
     lines = [
-        f"<b>{o['code']}</b> · {emoji} {sname}",
+        f"<b>{o['code']}</b> · {emoji} {i18n.svc(o['service'], L)}",
         f"📍 {o['country_flag'] or ''} {o['country_name'] or o['country_code']}, {o['city_name'] or '-'}",
         f"💰 {fmt_amount(o['amount'])} {o['currency']}",
     ]
     if o["quote_rate"]:
-        lines.append(f"📈 Indicative: {o['quote_rate']:g} {o['currency']}/USDT · fee {o['fee_pct']:g}%"
+        lines.append(("📈 Ориентир: " if ru else "📈 Indicative: ") +
+                     f"{o['quote_rate']:g} {o['currency']}/USDT · {'комиссия' if ru else 'fee'} {o['fee_pct']:g}%"
                      f" · ≈ ${fmt_amount(o['usd_value'])}")
     if o["final_rate"]:
-        lines.append(f"🔒 Final rate: {o['final_rate']:g} {o['currency']}/USDT")
-    lines.append(f"Status: {STATUS_LABELS.get(o['status'], o['status'])}")
+        lines.append(("🔒 Итоговый курс: " if ru else "🔒 Final rate: ") + f"{o['final_rate']:g} {o['currency']}/USDT")
+    lines.append(("Статус: " if ru else "Status: ") + i18n.STATUS_I18N.get(o["status"], {}).get(L, o["status"]))
     if o["operator_name"]:
-        lines.append(f"👤 Operator: {o['operator_name']}")
+        lines.append(("👤 Оператор: " if ru else "👤 Operator: ") + o["operator_name"])
+    if o["meet_place"] or o["meet_time"]:
+        lines.append(("📌 Встреча: " if ru else "📌 Meeting: ") + f"{o['meet_time'] or ''} {o['meet_place'] or ''}".strip())
+    if o["rating"]:
+        lines.append("⭐" * o["rating"])
     return "\n".join(lines)
 
 

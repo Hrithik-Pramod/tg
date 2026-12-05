@@ -37,3 +37,20 @@ REVIEW_COUNTRIES = _list("REVIEW_COUNTRIES")
 DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR / "data" / "cashdesk.db")))
 KYC_DIR = BASE_DIR / "data" / "kyc"
 KYC_DIR.mkdir(parents=True, exist_ok=True)
+
+# Public https address of this app, used for the Telegram Mini App (e.g. https://cashdesk.example.com).
+# Telegram only opens Mini Apps over https. Leave empty to hide the "Order in app" button.
+WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+
+# Live rates: fetch market FX rates (USDT treated as 1 USD) and apply each currency's markup.
+LIVE_RATES = os.getenv("LIVE_RATES", "1") == "1"
+RATES_REFRESH_MIN = int(os.getenv("RATES_REFRESH_MIN", "15"))
+RATES_API_URL = os.getenv("RATES_API_URL", "https://open.er-api.com/v6/latest/USD")
+
+# Alerts
+STALE_MINUTES = int(os.getenv("STALE_MINUTES", "10"))          # ping staff if a new order waits this long
+MEETING_REMINDER_MIN = int(os.getenv("MEETING_REMINDER_MIN", "30"))
+TIMEZONE = os.getenv("TIMEZONE", "UTC")                         # for meeting times, e.g. Europe/Moscow
+
+REFERRAL_BONUS_TEXT = os.getenv("REFERRAL_BONUS_TEXT",
+                                "For every friend who completes an order you get a 0.5% fee discount.")

@@ -14,7 +14,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import bot, config, db, seed
+from . import bot, config, db, rates as live_rates, seed, users
+from .webapp import router as webapp_router
 
 HERE = Path(__file__).parent
 
@@ -25,6 +26,7 @@ async def lifespan(app: FastAPI):
     seed.seed_reference()
     if db.q1("SELECT COUNT(*) n FROM orders")["n"] == 0:
         seed.seed_demo()
+    users.bootstrap()
     await bot.start_bot()
     yield
     await bot.stop_bot()
@@ -33,6 +35,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=f"{config.BRAND_NAME} Admin", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=config.SECRET_KEY, max_age=60 * 60 * 12)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+app.include_router(webapp_router)
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals.update(
     brand=config.BRAND_NAME, SERVICES=db.SERVICES, STATUSES=db.STATUSES, STATUS_LABELS=db.STATUS_LABELS,
@@ -65,21 +68,50 @@ class NeedLogin(Exception):
     pass
 
 
+class Forbidden(Exception):
+    pass
+
+
 @app.exception_handler(NeedLogin)
 async def _need_login(request: Request, exc: NeedLogin):
     return RedirectResponse("/login", status_code=303)
 
 
-def user(request: Request) -> str:
+@app.exception_handler(Forbidden)
+async def _forbidden(request: Request, exc: Forbidden):
+    flash(request, "Your role can't do that. Ask the owner.", "err")
+    return RedirectResponse("/", status_code=303)
+
+
+OWNER, MANAGER, OPERATOR = "owner", "manager", "operator"
+MGR = (OWNER, MANAGER)
+
+
+def user(request: Request, *roles: str) -> str:
+    """Return the signed-in username; with roles, also require one of them."""
     u = request.session.get("user")
     if not u:
         raise NeedLogin()
+    row = db.q1("SELECT role, active FROM users WHERE username=?", (u,))
+    if not row or not row["active"]:
+        request.session.clear()
+        raise NeedLogin()
+    if roles and row["role"] not in roles:
+        raise Forbidden()
     return u
+
+
+def role(request: Request) -> str:
+    u = request.session.get("user")
+    r = db.q1("SELECT role FROM users WHERE username=?", (u,)) if u else None
+    return r["role"] if r else ""
 
 
 def render(request: Request, name: str, **ctx):
     ctx.setdefault("active", name.split(".")[0])
     ctx["user"] = request.session.get("user")
+    ctx["role"] = role(request)
+    ctx["is_mgr"] = ctx["role"] in MGR
     ctx["flash"] = request.session.pop("flash", None)
     ctx["bot_on"] = bot.is_running()
     ctx["bot_username"] = db.setting("bot_username")
@@ -105,18 +137,57 @@ def delivery_note(sent: bool) -> str:
 
 @app.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
-    return render(request, "login.html")
+    return render(request, "login.html", step="password")
 
 
 @app.post("/login")
 async def login(request: Request, username: str = Form(...), password: str = Form(...)):
-    if secrets.compare_digest(username, config.ADMIN_USERNAME) and \
-            secrets.compare_digest(password, config.ADMIN_PASSWORD):
-        request.session["user"] = username
-        db.audit(username, "admin.login", "admin", username)
-        return RedirectResponse("/", status_code=303)
-    flash(request, "Wrong username or password", "err")
-    return RedirectResponse("/login", status_code=303)
+    u = users.check_password(username.strip(), password)
+    if not u:
+        db.audit(username[:40], "admin.login_failed", "user", username[:40])
+        flash(request, "Wrong username or password", "err")
+        return RedirectResponse("/login", status_code=303)
+    if u["tg_id"] and bot.is_running():
+        # second factor: a one-time code sent by the bot to the user's Telegram
+        code = f"{secrets.randbelow(1000000):06d}"
+        request.session["pending"] = {"user": u["username"], "code": users.hash_code(code),
+                                      "exp": datetime.now(timezone.utc).timestamp() + 300, "tries": 0}
+        if await bot.send_login_code(u["tg_id"], code, u["username"]):
+            return RedirectResponse("/login/code", status_code=303)
+        request.session.pop("pending", None)
+        flash(request, "Couldn't send the Telegram code. Press Start in the bot first.", "err")
+        return RedirectResponse("/login", status_code=303)
+    return _finish_login(request, u["username"])
+
+
+def _finish_login(request: Request, username: str):
+    request.session.clear()
+    request.session["user"] = username
+    db.ex("UPDATE users SET last_login=? WHERE username=?", (db.now(), username))
+    db.audit(username, "admin.login", "user", username)
+    return RedirectResponse("/", status_code=303)
+
+
+@app.get("/login/code", response_class=HTMLResponse)
+async def login_code_page(request: Request):
+    if not request.session.get("pending"):
+        return RedirectResponse("/login", status_code=303)
+    return render(request, "login.html", step="code")
+
+
+@app.post("/login/code")
+async def login_code(request: Request, code: str = Form(...)):
+    p = request.session.get("pending")
+    if not p or datetime.now(timezone.utc).timestamp() > p["exp"] or p["tries"] >= 5:
+        request.session.clear()
+        flash(request, "Code expired. Sign in again.", "err")
+        return RedirectResponse("/login", status_code=303)
+    if not secrets.compare_digest(users.hash_code(code.strip()), p["code"]):
+        p["tries"] += 1
+        request.session["pending"] = p
+        flash(request, "Wrong code", "err")
+        return RedirectResponse("/login/code", status_code=303)
+    return _finish_login(request, p["user"])
 
 
 @app.get("/logout")
@@ -129,7 +200,8 @@ async def logout(request: Request):
 
 def _daily_series(days: int = 30):
     rows = db.q(f"""SELECT date(created_at,'localtime') d, COUNT(*) n,
-                    COALESCE(SUM(CASE WHEN status='completed' THEN usd_value END),0) vol
+                    COALESCE(SUM(CASE WHEN status='completed' THEN usd_value END),0) vol,
+                    COALESCE(SUM(CASE WHEN status='completed' THEN usd_value*fee_pct/100 END),0) rev
                     FROM orders WHERE date(created_at,'localtime') >= date('now','localtime','-{days - 1} day')
                     GROUP BY d""")
     by = {r["d"]: r for r in rows}
@@ -138,7 +210,8 @@ def _daily_series(days: int = 30):
     for i in range(days - 1, -1, -1):
         d = (today - timedelta(days=i)).isoformat()
         r = by.get(d)
-        out.append({"d": d, "label": d[5:], "n": r["n"] if r else 0, "vol": round(r["vol"]) if r else 0})
+        out.append({"d": d, "label": d[5:], "n": r["n"] if r else 0, "vol": round(r["vol"]) if r else 0,
+                    "rev": round(r["rev"]) if r else 0})
     return out
 
 
@@ -168,7 +241,19 @@ async def overview(request: Request):
                   "ORDER BY CASE status WHEN 'new' THEN 0 ELSE 1 END, created_at DESC LIMIT 10")]
     tickets = db.q("""SELECT t.*, c.username, c.full_name FROM tickets t JOIN clients c ON c.id=t.client_id
                       WHERE t.status!='closed' ORDER BY t.updated_at DESC LIMIT 6""")
-    return render(request, "overview.html", t=t, y=y, open_orders=open_orders, new_orders=new_orders,
+    rating = db.q1("SELECT AVG(rating) a, COUNT(rating) n FROM orders WHERE rating IS NOT NULL "
+                   "AND created_at >= datetime('now','-30 day')")
+    rev = db.q1("""SELECT COALESCE(SUM(CASE WHEN created_at >= datetime('now','-1 day') THEN usd_value*fee_pct/100 END),0) d,
+                   COALESCE(SUM(usd_value*fee_pct/100),0) m FROM orders
+                   WHERE status='completed' AND created_at >= datetime('now','-30 day')""")
+    stale = db.q1(f"SELECT COUNT(*) n FROM orders WHERE status='new' "
+                  f"AND created_at <= datetime('now','-{config.STALE_MINUTES} minutes')")["n"]
+    regions = db.q("""SELECT co.region, COUNT(*) n, COALESCE(SUM(CASE WHEN o.status='completed' THEN o.usd_value END),0) vol
+                      FROM orders o JOIN countries co ON co.code=o.country_code
+                      WHERE o.created_at >= datetime('now','-30 day') GROUP BY co.region ORDER BY vol DESC""")
+    webapp_share = db.q1("SELECT COUNT(*) n, SUM(source='webapp') w FROM orders WHERE created_at >= datetime('now','-30 day')")
+    return render(request, "overview.html", rating=rating, rev=rev, stale=stale, regions=regions,
+                  webapp_share=webapp_share, t=t, y=y, open_orders=open_orders, new_orders=new_orders,
                   open_tickets=open_tickets, kyc_pending=kyc_pending, handle=handle,
                   series=series, series_json=json.dumps(series), top_countries=top_countries,
                   svc_mix=svc_mix, queue=queue, tickets=tickets)
@@ -235,7 +320,7 @@ async def orders(request: Request, page: int = 1):
 
 @app.get("/orders.csv")
 async def orders_csv(request: Request):
-    user(request)
+    user(request, *MGR)
     where, args = _order_filters(request)
     rows = db.q(f"{ORDER_SELECT} WHERE {where} ORDER BY o.id DESC", args)
     buf = io.StringIO()
@@ -305,6 +390,28 @@ async def order_message(request: Request, oid: int, text: str = Form(...)):
     return back(request)
 
 
+@app.post("/orders/{oid}/meet")
+async def order_meet(request: Request, oid: int, when: str = Form(""), place: str = Form("")):
+    u = user(request)
+    when = when.replace("T", " ").strip()
+    ok, info = await bot.set_meeting(oid, when, place.strip(), u)
+    o = db.get_order(oid)
+    flash(request, info + (delivery_note(o["tg_id"] > 0 and bot.is_running()) if ok else ""), "ok" if ok else "err")
+    return back(request)
+
+
+# ------------------------------------------------------------------ reviews
+
+@app.get("/reviews", response_class=HTMLResponse)
+async def reviews(request: Request, stars: int = 0):
+    user(request)
+    dist = {r["rating"]: r["n"] for r in db.q("SELECT rating, COUNT(*) n FROM orders WHERE rating IS NOT NULL GROUP BY rating")}
+    where = "o.rating IS NOT NULL" + (f" AND o.rating={int(stars)}" if stars else "")
+    rows = db.q(f"{ORDER_SELECT} WHERE {where} ORDER BY o.updated_at DESC LIMIT 200")
+    avg = db.q1("SELECT AVG(rating) a, COUNT(rating) n FROM orders WHERE rating IS NOT NULL")
+    return render(request, "reviews.html", rows=rows, dist=dist, avg=avg, stars=stars)
+
+
 # ------------------------------------------------------------------ tickets
 
 @app.get("/tickets", response_class=HTMLResponse)
@@ -359,6 +466,7 @@ async def clients(request: Request, kyc: str = "", q: str = ""):
     if q:
         where.append("(c.username LIKE ? OR c.full_name LIKE ?)"); args += [f"%{q}%", f"%{q}%"]
     rows = db.q(f"""SELECT c.*, COUNT(o.id) n_orders,
+                    (SELECT COUNT(*) FROM clients x WHERE x.ref_by=c.id) n_refs,
                     COALESCE(SUM(CASE WHEN o.status='completed' THEN o.usd_value END),0) vol,
                     MAX(o.created_at) last_order FROM clients c LEFT JOIN orders o ON o.client_id=c.id
                     WHERE {' AND '.join(where)} GROUP BY c.id
@@ -378,13 +486,15 @@ async def client_detail(request: Request, cid: int):
                      FROM orders WHERE client_id=?""", (cid,))
     today = db.client_usd_today(cid)
     logs = db.q("SELECT * FROM audit_log WHERE entity='client' AND entity_id=? ORDER BY id DESC LIMIT 20", (str(cid),))
-    return render(request, "client_detail.html", active="clients", c=c, orders=orders_, tickets=tickets_,
+    refs = db.q("SELECT id, full_name, username, created_at FROM clients WHERE ref_by=? ORDER BY id DESC", (cid,))
+    ref_by = db.q1("SELECT id, full_name, username FROM clients WHERE id=?", (c["ref_by"],)) if c["ref_by"] else None
+    return render(request, "client_detail.html", active="clients", refs=refs, ref_by=ref_by, c=c, orders=orders_, tickets=tickets_,
                   stats=stats, today=today, logs=logs)
 
 
 @app.post("/clients/{cid}/kyc")
 async def client_kyc(request: Request, cid: int, action: str = Form(...)):
-    u = user(request)
+    u = user(request, *MGR)
     _, info = await bot.apply_kyc(cid, action == "approve", u)
     flash(request, info)
     return back(request)
@@ -393,7 +503,7 @@ async def client_kyc(request: Request, cid: int, action: str = Form(...)):
 @app.post("/clients/{cid}/update")
 async def client_update(request: Request, cid: int, daily_limit_usd: float = Form(...), notes: str = Form(""),
                         blocked: str = Form("")):
-    u = user(request)
+    u = user(request, *MGR)
     db.ex("UPDATE clients SET daily_limit_usd=?, notes=?, blocked=? WHERE id=?",
           (daily_limit_usd, notes, 1 if blocked else 0, cid))
     db.audit(u, "client.update", "client", cid, f"limit={daily_limit_usd} blocked={bool(blocked)}")
@@ -435,7 +545,7 @@ async def locations(request: Request):
 
 @app.post("/locations/country/{code}/toggle")
 async def toggle_country(request: Request, code: str):
-    u = user(request)
+    u = user(request, *MGR)
     db.ex("UPDATE countries SET active=1-active WHERE code=?", (code,))
     db.audit(u, "country.toggle", "country", code)
     return back(request)
@@ -443,7 +553,7 @@ async def toggle_country(request: Request, code: str):
 
 @app.post("/locations/city/{cid}/toggle")
 async def toggle_city(request: Request, cid: int):
-    u = user(request)
+    u = user(request, *MGR)
     db.ex("UPDATE cities SET active=1-active WHERE id=?", (cid,))
     db.audit(u, "city.toggle", "city", cid)
     return back(request)
@@ -451,7 +561,7 @@ async def toggle_city(request: Request, cid: int):
 
 @app.post("/locations/city")
 async def add_city(request: Request, country_code: str = Form(...), name: str = Form(...)):
-    u = user(request)
+    u = user(request, *MGR)
     db.ex("INSERT INTO cities(country_code,name,active) VALUES(?,?,1)", (country_code, name.strip()))
     db.audit(u, "city.add", "city", name, country_code)
     flash(request, f"Added {name}. It's live in the bot now.")
@@ -461,7 +571,7 @@ async def add_city(request: Request, country_code: str = Form(...), name: str = 
 @app.post("/locations/country")
 async def add_country(request: Request, code: str = Form(...), name: str = Form(...), flag: str = Form(""),
                       region: str = Form(...), currency: str = Form(...)):
-    u = user(request)
+    u = user(request, *MGR)
     db.ex("INSERT OR IGNORE INTO countries(code,name,flag,region,currency,active) VALUES(?,?,?,?,?,1)",
           (code.upper()[:2], name.strip(), flag.strip(), region, currency.upper()))
     db.audit(u, "country.add", "country", code.upper())
@@ -471,7 +581,7 @@ async def add_country(request: Request, code: str = Form(...), name: str = Form(
 
 @app.post("/locations/requests/{rid}")
 async def loc_request(request: Request, rid: int, status: str = Form(...)):
-    u = user(request)
+    u = user(request, *MGR)
     db.ex("UPDATE location_requests SET status=? WHERE id=?", (status, rid))
     db.audit(u, "location_request." + status, "location_request", rid)
     return back(request)
@@ -482,13 +592,14 @@ async def loc_request(request: Request, rid: int, status: str = Form(...)):
 @app.get("/rates", response_class=HTMLResponse)
 async def rates(request: Request):
     user(request)
-    rows = db.q("SELECT * FROM rates ORDER BY currency")
-    return render(request, "rates.html", rows=rows)
+    rows = db.q("SELECT * FROM rates ORDER BY mode='live' DESC, currency")
+    return render(request, "rates.html", rows=rows, last_fetch=db.setting("rates_last_fetch"),
+                  last_status=db.setting("rates_last_status"))
 
 
 @app.post("/rates")
 async def save_rates(request: Request):
-    u = user(request)
+    u = user(request, *MGR)
     form = await request.form()
     changed = 0
     for r in db.q("SELECT * FROM rates"):
@@ -496,18 +607,32 @@ async def save_rates(request: Request):
         try:
             per = float(form.get(f"per_{cur}", r["per_usdt"]))
             fee = float(form.get(f"fee_{cur}", r["fee_pct"]))
+            markup = float(form.get(f"markup_{cur}", r["markup_pct"] or 0))
         except ValueError:
             continue
-        if per != r["per_usdt"] or fee != r["fee_pct"]:
-            db.ex("UPDATE rates SET per_usdt=?, fee_pct=?, updated_at=? WHERE currency=?", (per, fee, db.now(), cur))
-            db.audit(u, "rate.update", "rate", cur, f"{r['per_usdt']}→{per}, fee {r['fee_pct']}→{fee}")
+        mode = "live" if form.get(f"live_{cur}") else "manual"
+        if mode == "live" and r["market"]:
+            per = live_rates.client_rate(r["market"], markup)
+        if (per, fee, markup, mode) != (r["per_usdt"], r["fee_pct"], r["markup_pct"], r["mode"]):
+            db.ex("UPDATE rates SET per_usdt=?, fee_pct=?, markup_pct=?, mode=?, updated_at=? WHERE currency=?",
+                  (per, fee, markup, mode, db.now(), cur))
+            db.audit(u, "rate.update", "rate", cur, f"{mode} {r['per_usdt']}→{per}, fee {r['fee_pct']}→{fee}, "
+                                                    f"markup {markup}")
             changed += 1
     new_cur = (form.get("new_currency") or "").strip().upper()
     if new_cur and form.get("new_per"):
-        db.ex("INSERT OR REPLACE INTO rates(currency,per_usdt,fee_pct,updated_at) VALUES(?,?,?,?)",
-              (new_cur, float(form["new_per"]), float(form.get("new_fee") or 0), db.now()))
+        db.ex("INSERT OR REPLACE INTO rates(currency,per_usdt,fee_pct,updated_at,mode,markup_pct) VALUES(?,?,?,?,?,?)",
+              (new_cur, float(form["new_per"]), float(form.get("new_fee") or 0), db.now(), "manual", 1.0))
         changed += 1
     flash(request, f"{changed} rate(s) updated. The bot uses them for new quotes immediately.")
+    return RedirectResponse("/rates", status_code=303)
+
+
+@app.post("/rates/refresh")
+async def rates_refresh(request: Request):
+    u = user(request, *MGR)
+    n, msg = await live_rates.refresh(u)
+    flash(request, f"Live rates: {msg}", "ok" if msg.startswith("ok") else "err")
     return RedirectResponse("/rates", status_code=303)
 
 
@@ -518,14 +643,33 @@ async def team(request: Request):
     user(request)
     rows = db.q("""SELECT op.*, COUNT(o.id) n_total,
                    SUM(o.status IN ('accepted','in_progress')) n_active,
-                   SUM(o.status='completed' AND o.updated_at >= datetime('now','-7 day')) n_week
-                   FROM operators op LEFT JOIN orders o ON o.operator_id=op.id GROUP BY op.id ORDER BY op.name""")
-    return render(request, "team.html", rows=rows)
+                   SUM(o.status='completed' AND o.created_at >= datetime('now','-30 day')) n_30,
+                   SUM(CASE WHEN o.status='completed' AND o.created_at >= datetime('now','-30 day') THEN o.usd_value END) vol_30,
+                   SUM(CASE WHEN o.status='completed' AND o.created_at >= datetime('now','-30 day')
+                       THEN o.usd_value*o.fee_pct/100 END) rev_30,
+                   AVG(CASE WHEN o.status='completed' AND o.completed_at IS NOT NULL
+                       THEN (julianday(o.completed_at)-julianday(o.created_at))*24*60 END) avg_min,
+                   AVG(o.rating) rating, COUNT(o.rating) n_rated,
+                   SUM(o.status='rejected') n_rejected
+                   FROM operators op LEFT JOIN orders o ON o.operator_id=op.id GROUP BY op.id
+                   ORDER BY op.active DESC, op.on_shift DESC, vol_30 DESC""")
+    mx = max([r["vol_30"] or 0 for r in rows] + [1])
+    return render(request, "team.html", rows=rows, mx=mx)
+
+
+@app.post("/team/{opid}/shift")
+async def team_shift(request: Request, opid: int):
+    u = user(request)
+    me = db.q1("SELECT role, operator_id FROM users WHERE username=?", (u,))
+    if me["role"] not in MGR and me["operator_id"] != opid:
+        raise Forbidden()
+    await bot.toggle_shift(opid, u)
+    return back(request)
 
 
 @app.post("/team")
 async def team_add(request: Request, name: str = Form(...), tg_username: str = Form("")):
-    u = user(request)
+    u = user(request, *MGR)
     db.ex("INSERT INTO operators(name,tg_username,active) VALUES(?,?,1)", (name.strip(), tg_username.strip().lstrip("@")))
     db.audit(u, "operator.add", "operator", name)
     return back(request)
@@ -533,7 +677,7 @@ async def team_add(request: Request, name: str = Form(...), tg_username: str = F
 
 @app.post("/team/{opid}/toggle")
 async def team_toggle(request: Request, opid: int):
-    u = user(request)
+    u = user(request, *MGR)
     db.ex("UPDATE operators SET active=1-active WHERE id=?", (opid,))
     db.audit(u, "operator.toggle", "operator", opid)
     return back(request)
@@ -541,7 +685,7 @@ async def team_toggle(request: Request, opid: int):
 
 @app.get("/settings", response_class=HTMLResponse)
 async def settings(request: Request):
-    user(request)
+    user(request, *MGR)
     faq = db.q("SELECT * FROM faq ORDER BY sort, id")
     real_clients = db.q1("SELECT COUNT(*) n FROM clients WHERE tg_id>0")["n"]
     return render(request, "settings.html", faq=faq, real_clients=real_clients)
@@ -549,14 +693,15 @@ async def settings(request: Request):
 
 @app.post("/settings/faq")
 async def faq_save(request: Request):
-    u = user(request)
+    u = user(request, *MGR)
     form = await request.form()
     for r in db.q("SELECT id FROM faq"):
         qq, a = form.get(f"q_{r['id']}", "").strip(), form.get(f"a_{r['id']}", "").strip()
         if not qq:
             db.ex("DELETE FROM faq WHERE id=?", (r["id"],))
         else:
-            db.ex("UPDATE faq SET question=?, answer=? WHERE id=?", (qq, a, r["id"]))
+            db.ex("UPDATE faq SET question=?, answer=?, question_ru=?, answer_ru=? WHERE id=?",
+                  (qq, a, form.get(f"qru_{r['id']}", "").strip(), form.get(f"aru_{r['id']}", "").strip(), r["id"]))
     if (form.get("new_q") or "").strip():
         db.ex("INSERT INTO faq(question,answer,sort) VALUES(?,?,99)", (form["new_q"].strip(), form.get("new_a", "").strip()))
     db.audit(u, "faq.update", "faq", "-")
@@ -566,7 +711,7 @@ async def faq_save(request: Request):
 
 @app.post("/settings/staff-chat")
 async def staff_chat_save(request: Request, chat_id: str = Form("")):
-    u = user(request)
+    u = user(request, OWNER)
     db.set_setting("staff_chat_id", chat_id.strip())
     db.audit(u, "staff.bind", "chat", chat_id)
     flash(request, "Staff group saved.")
@@ -575,7 +720,7 @@ async def staff_chat_save(request: Request, chat_id: str = Form("")):
 
 @app.post("/settings/broadcast")
 async def broadcast(request: Request, text: str = Form(...)):
-    u = user(request)
+    u = user(request, *MGR)
     sent = 0
     for c in db.q("SELECT tg_id FROM clients WHERE tg_id>0 AND blocked=0"):
         if await bot.notify_client(c["tg_id"], text):
@@ -587,7 +732,7 @@ async def broadcast(request: Request, text: str = Form(...)):
 
 @app.post("/settings/daily-summary")
 async def daily_summary(request: Request):
-    user(request)
+    user(request, *MGR)
     ok = await bot.send_staff(bot.daily_summary_text())
     flash(request, "Summary posted to the staff group." if ok else "Staff group not connected.", "ok" if ok else "err")
     return RedirectResponse("/settings", status_code=303)
@@ -595,7 +740,7 @@ async def daily_summary(request: Request):
 
 @app.get("/audit", response_class=HTMLResponse)
 async def audit(request: Request, q: str = ""):
-    user(request)
+    user(request, *MGR)
     args = []
     where = "1=1"
     if q:
@@ -605,12 +750,62 @@ async def audit(request: Request, q: str = ""):
     return render(request, "audit.html", rows=rows, q=q)
 
 
+# ------------------------------------------------------------------ dashboard users
+
+@app.get("/users", response_class=HTMLResponse)
+async def users_page(request: Request):
+    user(request, OWNER)
+    rows = db.q("SELECT u.*, op.name op_name FROM users u LEFT JOIN operators op ON op.id=u.operator_id ORDER BY u.id")
+    ops = db.q("SELECT id, name FROM operators WHERE active=1 ORDER BY name")
+    return render(request, "users.html", rows=rows, ops=ops, roles=users.ROLES)
+
+
+def _int_or_none(v):
+    v = (v or "").strip()
+    return int(v) if v.lstrip("-").isdigit() else None
+
+
+@app.post("/users")
+async def users_add(request: Request, username: str = Form(...), password: str = Form(...), role: str = Form(...),
+                    tg_id: str = Form(""), operator_id: str = Form("")):
+    u = user(request, OWNER)
+    username = username.strip()
+    if role not in users.ROLES or len(password) < 8 or db.q1("SELECT 1 FROM users WHERE username=?", (username,)):
+        flash(request, "Username taken, unknown role, or password shorter than 8 characters.", "err")
+        return RedirectResponse("/users", status_code=303)
+    users.create(username, password, role, _int_or_none(tg_id), _int_or_none(operator_id))
+    db.audit(u, "user.create", "user", username, role)
+    flash(request, f"User {username} created.")
+    return RedirectResponse("/users", status_code=303)
+
+
+@app.post("/users/{uid}")
+async def users_update(request: Request, uid: int, role: str = Form(...), tg_id: str = Form(""),
+                       operator_id: str = Form(""), active: str = Form(""), password: str = Form("")):
+    u = user(request, OWNER)
+    target = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+    if target["username"] == u and (role != OWNER or not active):
+        flash(request, "You can't remove your own owner access.", "err")
+        return RedirectResponse("/users", status_code=303)
+    db.ex("UPDATE users SET role=?, tg_id=?, operator_id=?, active=? WHERE id=?",
+          (role if role in users.ROLES else target["role"], _int_or_none(tg_id), _int_or_none(operator_id),
+           1 if active else 0, uid))
+    if password:
+        if len(password) < 8:
+            flash(request, "Password must be at least 8 characters.", "err")
+            return RedirectResponse("/users", status_code=303)
+        db.ex("UPDATE users SET pw_hash=? WHERE id=?", (users.hash_password(password), uid))
+    db.audit(u, "user.update", "user", target["username"], f"role={role} active={bool(active)} 2fa={bool(tg_id)}")
+    flash(request, f"{target['username']} updated.")
+    return RedirectResponse("/users", status_code=303)
+
+
 # ------------------------------------------------------------------ demo helper
 
 @app.post("/demo/simulate-order")
 async def simulate_order(request: Request):
     """Creates a realistic incoming order from a sample client, for demos without a phone at hand."""
-    u = user(request)
+    u = user(request, *MGR)
     rnd = random.Random()
     c = db.q1("SELECT * FROM clients WHERE tg_id<0 ORDER BY RANDOM() LIMIT 1")
     city = db.q1("""SELECT ci.id, ci.country_code, co.currency FROM cities ci JOIN countries co ON co.code=ci.country_code

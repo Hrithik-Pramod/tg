@@ -92,6 +92,25 @@ RATES = {
 OPERATORS = [("Alex (Moscow desk)", "alex_ops"), ("Maria (EU desk)", "maria_ops"),
              ("Timur (CIS desk)", "timur_ops"), ("Lina (Asia desk)", "lina_ops")]
 
+FAQ_RU = [
+    ("Как оформить заявку?", "Нажмите 💱 Новая заявка, выберите услугу, страну, город и сумму. Номер заявки придёт "
+     "сразу, итоговый курс подтвердит оператор."),
+    ("Курс в боте окончательный?", "Нет, курс ориентировочный. Итоговый курс оператор подтверждает перед сделкой."),
+    ("Сколько времени занимает выдача наличных?", "Обычно в тот же день в крупных городах. Оператор сообщит "
+     "точное время и место встречи."),
+    ("Зачем нужен документ?", "Для крупных сумм мы обязаны проверить личность (KYC). Загрузите фото паспорта "
+     "через 🪪 Верификация."),
+    ("В каких странах вы работаете?", "В 60+ странах. Нажмите 📍 Локации, чтобы увидеть список или предложить город."),
+    ("Как связаться с поддержкой?", "Нажмите 💬 Поддержка и напишите вопрос. Менеджер ответит в этом чате."),
+]
+
+# currencies that follow the market by default (others are manual); markup % is our spread
+LIVE_DEFAULT = {"USD", "EUR", "GBP", "RUB", "TRY", "AED", "THB", "KZT", "GEL", "CNY", "PLN", "CZK"}
+
+REVIEWS = ["Fast and polite, thank you!", "Courier was on time.", "Good rate, will use again.",
+           "Всё отлично, спасибо!", "Быстро и удобно.", "Waited a bit longer than expected.",
+           "Operator was very helpful.", "Курс чуть хуже, чем ожидал."]
+
 FAQ = [
     ("How do I place an order?", "Tap 💱 New order, choose the service, country, city and amount. "
      "You get a ticket number right away and an operator confirms the final rate."),
@@ -135,6 +154,7 @@ def _ts(dt: datetime) -> str:
 def seed_reference():
     """Countries, cities, rates, operators, FAQ. Safe to run on every start."""
     if db.q1("SELECT COUNT(*) n FROM countries")["n"]:
+        upgrade_v2()
         return
     with db.tx() as c:
         for code, name, flag, region, cur, cities in COUNTRIES:
@@ -143,12 +163,32 @@ def seed_reference():
             for city in cities:
                 c.execute("INSERT INTO cities(country_code,name,active) VALUES(?,?,1)", (code, city))
         for cur, (per, fee) in RATES.items():
-            c.execute("INSERT INTO rates(currency,per_usdt,fee_pct,updated_at) VALUES(?,?,?,?)",
-                      (cur, per, fee, db.now()))
-        for name, user in OPERATORS:
-            c.execute("INSERT INTO operators(name,tg_username,active) VALUES(?,?,1)", (name, user))
-        for i, (qq, a) in enumerate(FAQ):
-            c.execute("INSERT INTO faq(question,answer,sort) VALUES(?,?,?)", (qq, a, i))
+            live = cur in LIVE_DEFAULT
+            market = per if live else None
+            client = round(per * 0.99, 6) if live else per
+            c.execute("INSERT INTO rates(currency,per_usdt,fee_pct,updated_at,mode,market,markup_pct) VALUES(?,?,?,?,?,?,?)",
+                      (cur, client, fee, db.now(), "live" if live else "manual", market, 1.0 if cur != "USDT" else 0.0))
+        for i, (name, user) in enumerate(OPERATORS):
+            c.execute("INSERT INTO operators(name,tg_username,active,on_shift,shift_started) VALUES(?,?,1,?,?)",
+                      (name, user, 1 if i < 3 else 0, db.now() if i < 3 else None))
+        for i, ((qq, a), (qr, ar)) in enumerate(zip(FAQ, FAQ_RU)):
+            c.execute("INSERT INTO faq(question,answer,sort,question_ru,answer_ru) VALUES(?,?,?,?,?)", (qq, a, i, qr, ar))
+
+
+def upgrade_v2():
+    """Databases created by the first demo version: add Russian FAQ and default live currencies once."""
+    if db.setting("v2_upgraded"):
+        return
+    for (qq, _), (qr, ar) in zip(FAQ, FAQ_RU):
+        db.ex("UPDATE faq SET question_ru=?, answer_ru=? WHERE question=? AND question_ru IS NULL", (qr, ar, qq))
+    for cur in LIVE_DEFAULT:
+        db.ex("UPDATE rates SET mode='live', markup_pct=1.0, market=per_usdt, per_usdt=round(per_usdt*0.99, 6) "
+              "WHERE currency=? AND mode IS NOT 'live'",
+              (cur,))
+    db.ex("UPDATE rates SET markup_pct=0 WHERE currency='USDT'")
+    db.ex("UPDATE orders SET stale_alerted=1 WHERE created_at < datetime('now','-1 hour')")
+    db.ex("UPDATE clients SET ref_code=lower(hex(randomblob(4))) WHERE ref_code IS NULL")
+    db.set_setting("v2_upgraded", "1")
 
 
 def seed_demo(days: int = 30, rnd: random.Random | None = None):
@@ -164,9 +204,13 @@ def seed_demo(days: int = 30, rnd: random.Random | None = None):
         uname = fn.lower().replace(" ", "_") + str(rnd.randint(1, 99))
         kyc = rnd.choices(["verified", "none", "pending", "rejected"], [55, 30, 10, 5])[0]
         created = now - timedelta(days=rnd.randint(days, days + 120))
+        lang = rnd.choices(["ru", "en"], [65, 35])[0]
+        ref_by = rnd.choice(client_ids) if client_ids and rnd.random() < 0.25 else None
         cur = conn.execute(
-            "INSERT INTO clients(tg_id,username,full_name,kyc_status,daily_limit_usd,created_at) VALUES(?,?,?,?,?,?)",
-            (-(100000 + i), uname, fn, kyc, config.DEFAULT_DAILY_LIMIT_USD, _ts(created)))
+            "INSERT INTO clients(tg_id,username,full_name,kyc_status,daily_limit_usd,created_at,lang,ref_code,ref_by) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (-(100000 + i), uname, fn, kyc, config.DEFAULT_DAILY_LIMIT_USD, _ts(created), lang,
+             f"demo{i:04d}", ref_by))
         client_ids.append(cur.lastrowid)
 
     cities = db.q("SELECT ci.id, ci.country_code, co.currency, co.region FROM cities ci "
@@ -224,6 +268,18 @@ def seed_demo(days: int = 30, rnd: random.Random | None = None):
                 (code, client, svc, city["country_code"], city["id"], amount, currency, per, final, fee, usd_value,
                  status, op, ",".join(flags), _ts(created), _ts(updated)))
             oid = cur.lastrowid
+            source = "webapp" if rnd.random() < 0.3 else "bot"
+            rating = review = None
+            if status == "completed" and rnd.random() < 0.55:
+                rating = rnd.choices([5, 4, 3, 2, 1], [62, 24, 8, 4, 2])[0]
+                review = rnd.choice(REVIEWS) if rnd.random() < 0.35 else None
+            meet_t = meet_p = None
+            if status in ("accepted", "in_progress") and svc in ("cash_withdrawal", "usdt_to_cash", "cash_to_usdt"):
+                meet_t = (now + timedelta(hours=rnd.randint(1, 20))).strftime("%Y-%m-%d %H:00")
+                meet_p = rnd.choice(["Hotel lobby", "Shopping mall, main entrance", "Our office", "Café near metro"])
+            conn.execute("UPDATE orders SET source=?, rating=?, review=?, completed_at=?, meet_time=?, meet_place=?, "
+                         "stale_alerted=1 WHERE id=?",
+                         (source, rating, review, _ts(updated) if status == "completed" else None, meet_t, meet_p, oid))
             # event trail
             conn.execute("INSERT INTO order_events(order_id,status,actor,note,created_at) VALUES(?,?,?,?,?)",
                          (oid, "new", "client", "Order created via bot", _ts(created)))

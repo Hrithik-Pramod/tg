@@ -3,13 +3,14 @@
 <div class="top">
   <div><h1>Overview</h1><div class="sub">Everything happening in the bot, in one place. Updates live.</div></div>
   <div class="right">
-    <form method="post" action="/demo/simulate-order" class="inline"><button class="btn" title="Creates a sample incoming order">⚡ Simulate incoming order</button></form>
+    {% if is_mgr %}<form method="post" action="/demo/simulate-order" class="inline"><button class="btn" title="Creates a sample incoming order">⚡ Simulate incoming order</button></form>{% endif %}
     <a class="btn pri" href="/orders?status=new">Open new orders ({{ new_orders }})</a>
   </div>
 </div>
+{% if stale %}<div class="flash err">⏰ {{ stale }} new order{{ 's' if stale > 1 }} waiting more than {{ config.STALE_MINUTES }} min. <a href="/orders?status=new">Assign now</a></div>{% endif %}
 {% if not bot_on %}<div class="banner">Demo mode: the Telegram bot is not connected (no BOT_TOKEN), so the dashboard runs on sample data. Add the token in <span class="mono">.env</span> to go live.</div>{% endif %}
 
-<div class="grid g6">
+<div class="grid g4">
   {% set d = t.n - y.n %}
   <div class="card kpi"><div class="label">Orders · last 24h</div><div class="val">{{ t.n }}</div>
     <div class="delta {{ 'up' if d > 0 else ('down' if d < 0 else '') }}">{{ '▲' if d > 0 else ('▼' if d < 0 else '') }} {{ d|abs }} vs previous 24h ({{ y.n }})</div></div>
@@ -21,13 +22,18 @@
     <div class="delta"><a href="/tickets">Answer now</a></div></div>
   <div class="card kpi {{ 'alert' if kyc_pending }}"><div class="label">KYC to review</div><div class="val">{{ kyc_pending }}</div>
     <div class="delta"><a href="/clients?kyc=pending">Review IDs</a></div></div>
+  <div class="card kpi"><div class="label">Fee revenue</div><div class="val">{{ rev.d|money }}</div>
+    <div class="delta">24h · 30 days {{ rev.m|money }}</div></div>
+  <div class="card kpi"><div class="label">Client rating</div><div class="val">{{ '%.1f'|format(rating.a) if rating.a else '-' }}<span style="font-size:14px;font-weight:500"> / 5 ⭐</span></div>
+    <div class="delta"><a href="/reviews">{{ rating.n }} reviews · 30 days</a></div></div>
   <div class="card kpi"><div class="label">Avg. time to complete</div><div class="val">{{ (handle|round|int) if handle else '-' }}<span style="font-size:14px;font-weight:500"> min</span></div>
     <div class="delta">Last 7 days</div></div>
 </div>
 
-<div class="grid g2" style="margin-top:14px">
+<div class="grid g3" style="margin-top:14px">
   <div class="card"><h2>Orders per day <span class="muted small">· last 30 days</span></h2>{{ m.bars(series, 'n', '', 'Orders') }}</div>
-  <div class="card"><h2>Completed volume per day, USD <span class="muted small">· last 30 days</span></h2>{{ m.bars(series, 'vol', '$', 'Volume') }}</div>
+  <div class="card"><h2>Completed volume per day, USD <span class="muted small">· 30 days</span></h2>{{ m.bars(series, 'vol', '$', 'Volume') }}</div>
+  <div class="card"><h2>Fee revenue per day, USD <span class="muted small">· 30 days</span></h2>{{ m.bars(series, 'rev', '$', 'Fee revenue') }}</div>
 </div>
 
 <div class="grid g-main" style="margin-top:14px">
@@ -61,6 +67,13 @@
       {% set mx = (top_countries|map(attribute='vol')|max) if top_countries else 1 %}
       {% for r in top_countries %}<div class="hbar" data-tip="{{ r.name }}: {{ r.vol|money }} · {{ r.n }} orders">
         <div>{{ r.flag }} {{ r.name }}</div><div class="track"><div class="fill" style="width:{{ (100 * r.vol / mx)|round(1) }}%"></div></div><div class="v">{{ r.vol|money }}</div></div>{% endfor %}
+    </div>
+    <div class="card">
+      <h2>Regions <span class="muted small">· 30 days, completed volume</span></h2>
+      {% set mx = (regions|map(attribute='vol')|max) if regions else 1 %}
+      {% for r in regions %}<div class="hbar" data-tip="{{ r.region }}: {{ r.vol|money }} · {{ r.n }} orders">
+        <div>{{ r.region }}</div><div class="track"><div class="fill" style="width:{{ (100 * r.vol / mx)|round(1) }}%"></div></div><div class="v">{{ r.vol|money }}</div></div>{% endfor %}
+      <div class="small muted" style="margin-top:6px">📱 {{ webapp_share.w or 0 }} of {{ webapp_share.n }} orders came from the Mini App</div>
     </div>
     <div class="card">
       <h2>Service mix <span class="muted small">· 30 days, orders</span></h2>
