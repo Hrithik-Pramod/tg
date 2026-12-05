@@ -39,6 +39,22 @@ cp .env.example .env        # Windows: copy .env.example .env
 python run.py
 ```
 
+### Deploy on a server with Docker
+```bash
+git clone https://github.com/Hrithik-Pramod/tg.git cashdesk && cd cashdesk
+cp .env.example .env
+nano .env        # paste BOT_TOKEN, set ADMIN_PASSWORD and a long random SECRET_KEY
+docker compose up -d --build
+docker compose logs -f     # look for "Bot @your_bot is running"
+```
+- The dashboard is on port **8000** (change with `DASHBOARD_PORT=8080` in `.env`). Open `http://SERVER_IP:8000`.
+  For anything beyond a quick demo, put it behind HTTPS (Caddy or Nginx) or restrict the port with a firewall.
+- The bot uses long polling, so no domain, webhook or open inbound port is needed for Telegram.
+- The SQLite database and KYC uploads live in the `cashdesk-data` Docker volume and survive restarts/rebuilds.
+- Update: `git pull && docker compose up -d --build`. Reset sample data:
+  `docker compose exec cashdesk python -m app.seed --reset && docker compose restart`.
+- Run only **one** copy of the bot per token. Two instances polling the same token conflict.
+
 ## 2. Connect Telegram
 
 ### a) Create the bot with BotFather

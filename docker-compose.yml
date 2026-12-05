@@ -1,0 +1,16 @@
+services:
+  cashdesk:
+    build: .
+    container_name: cashdesk
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0          # listen inside the container
+      PORT: 8000
+    ports:
+      - "${DASHBOARD_PORT:-8000}:8000"
+    volumes:
+      - cashdesk-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  cashdesk-data:
