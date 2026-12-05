@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="top"><div><h1>Operators</h1><div class="sub">Staff who can be assigned to orders from the staff group or this panel.</div></div></div>
+<div class="grid g-main"><div class="card" style="padding:4px 8px"><table><thead><tr><th>Name</th><th>Telegram</th><th class="num">Active orders</th><th class="num">Completed (7d)</th><th class="num">All time</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr style="{{ 'opacity:.5' if not r.active }}"><td><b>{{ r.name }}</b></td><td>@{{ r.tg_username }}</td><td class="num">{{ r.n_active or 0 }}</td><td class="num">{{ r.n_week or 0 }}</td><td class="num">{{ r.n_total }}</td>
+<td><form method="post" action="/team/{{ r.id }}/toggle" class="inline"><button class="btn sm">{{ 'Deactivate' if r.active else 'Activate' }}</button></form></td></tr>{% endfor %}</tbody></table></div>
+<div class="card" style="align-self:start"><h2>Add operator</h2><form method="post" action="/team"><input name="name" placeholder="Name / desk" required style="width:100%;margin-bottom:8px"><input name="tg_username" placeholder="@telegram" style="width:100%;margin-bottom:8px"><button class="btn pri">Add</button></form></div></div>
+{% endblock %}

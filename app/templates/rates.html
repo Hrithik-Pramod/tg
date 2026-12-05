@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="top"><div><h1>Rates &amp; fees</h1><div class="sub">Indicative rates the bot quotes to clients. Operators confirm the final rate per order.</div></div></div>
+<div class="banner">⚠️ These are <b>mock demo numbers</b>, not market data. In production this table can be fed from an exchange API (e.g. a USDT order book) with your margin on top.</div>
+<form method="post" action="/rates"><div class="card" style="padding:4px 8px"><table><thead><tr><th>Currency</th><th class="num">Units per 1 USDT</th><th class="num">Fee %</th><th class="num">Client gets for 1,000 USDT</th><th>Updated (UTC)</th></tr></thead><tbody>
+{% for r in rows %}<tr><td><b>{{ r.currency }}</b></td>
+<td class="num"><input name="per_{{ r.currency }}" value="{{ r.per_usdt }}" type="number" step="any" style="width:130px;text-align:right"></td>
+<td class="num"><input name="fee_{{ r.currency }}" value="{{ r.fee_pct }}" type="number" step="any" style="width:80px;text-align:right"></td>
+<td class="num">{{ (1000 * r.per_usdt * (1 - r.fee_pct/100))|fmt }} {{ r.currency }}</td><td class="small muted">{{ r.updated_at }}</td></tr>{% endfor %}
+<tr><td><input name="new_currency" placeholder="New, e.g. PHP" style="width:120px"></td><td class="num"><input name="new_per" type="number" step="any" style="width:130px"></td><td class="num"><input name="new_fee" type="number" step="any" style="width:80px"></td><td></td><td></td></tr>
+</tbody></table></div><div style="margin-top:12px"><button class="btn pri">Save rates</button></div></form>
+{% endblock %}

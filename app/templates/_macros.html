@@ -1,0 +1,27 @@
+{% macro status(s) -%}<span class="pill st-{{ s }}">{{ STATUS_LABELS.get(s, s) }}</span>{%- endmacro %}
+{% macro tstatus(s) -%}<span class="pill st-{{ s }}">{{ s|capitalize }}</span>{%- endmacro %}
+{% macro kyc(s) -%}{% set s = s or 'none' %}<span class="pill kyc-{{ s }}">{{ {'verified':'✓ Verified','pending':'⏳ Pending','rejected':'✕ Rejected','none':'Not verified'}[s] }}</span>{%- endmacro %}
+{% macro flags(f) -%}{% for x in (f or '').split(',') if x %}<span class="pill flag {{ 'soft' if x=='over_limit' }}">{{ {'kyc_required':'🪪 KYC needed','review_country':'🔎 Review','over_limit':'⚠️ Over limit'}.get(x, x) }}</span> {% endfor %}{%- endmacro %}
+{% macro svc(s) -%}{{ SERVICES[s][0] }} {{ SERVICES[s][1] }}{%- endmacro %}
+{% macro client(r) -%}{{ ('@' ~ r.username) if r.username else (r.full_name or '-') }}{%- endmacro %}
+{% macro bars(series, key, fmt_prefix='', label='') -%}
+{# single-series bar chart, one axis, hover tooltip per bar #}
+{% set W = 720 %}{% set Hh = 180 %}{% set pad_l = 44 %}{% set pad_b = 22 %}
+{% set mx = (series|map(attribute=key)|max) or 1 %}
+{% set step = mx|nice_step %}
+{% set top = step * 4 %}
+{% set n = series|length %}{% set bw = (W - pad_l) / n %}
+<div class="chart"><svg viewBox="0 0 {{ W }} {{ Hh + pad_b }}" role="img" aria-label="{{ label }}">
+  <g class="grid">{% for i in range(5) %}{% set yy = Hh - (Hh - 8) * i / 4 %}
+    <line x1="{{ pad_l }}" x2="{{ W }}" y1="{{ yy }}" y2="{{ yy }}"/>
+    <text x="{{ pad_l - 6 }}" y="{{ yy + 4 }}" text-anchor="end">{{ fmt_prefix }}{{ '{:,.0f}'.format(step * i) if step * i < 10000 else '{:,.4g}k'.format(step * i / 1000) }}</text>{% endfor %}
+  </g>
+  {% for p in series %}{% set h = (Hh - 8) * p[key] / top %}{% set x = pad_l + loop.index0 * bw %}
+    <g data-tip="<b>{{ p.d }}</b><br>{{ label }}: {{ fmt_prefix }}{{ '{:,.0f}'.format(p[key]) }}">
+      <rect x="{{ x }}" y="0" width="{{ bw }}" height="{{ Hh }}" fill="transparent"/>
+      {% if h > 0 %}<path class="bar" d="M{{ x + 1 }},{{ Hh }} V{{ Hh - h + [4, h]|min }} q0,-{{ [4, h]|min }} {{ [4, h]|min }},-{{ [4, h]|min }} H{{ x + bw - 1 - [4, h]|min }} q{{ [4, h]|min }},0 {{ [4, h]|min }},{{ [4, h]|min }} V{{ Hh }} Z"/>{% endif %}
+    </g>
+    {% if loop.index0 % 5 == 0 or loop.last %}<text x="{{ x + bw / 2 }}" y="{{ Hh + 15 }}" text-anchor="middle">{{ p.label }}</text>{% endif %}
+  {% endfor %}
+</svg></div>
+{%- endmacro %}

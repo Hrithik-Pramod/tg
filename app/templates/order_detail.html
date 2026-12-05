@@ -1,0 +1,38 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}
+{% block content %}
+<div class="top"><div><h1>{{ o.code }} {{ m.status(o.status) }}</h1><div class="sub">{{ m.svc(o.service) }} · {{ o.country_flag }} {{ o.country_name }}, {{ o.city_name }} · created {{ o.created_at }} UTC</div></div>
+  <div class="right"><a class="btn" href="/orders">← All orders</a></div></div>
+{% if 'kyc_required' in (o.flags or '') and o.kyc_status != 'verified' %}<div class="banner">🪪 This order is above the ${{ '{:,.0f}'.format(config.KYC_THRESHOLD_USD) }} KYC threshold and the client is not verified. It can't be accepted until KYC is approved. <a href="/clients/{{ o.client_id }}">Review client</a></div>{% endif %}
+<div class="grid g-main">
+  <div class="grid" style="align-content:start">
+    <div class="card"><h2>Order details</h2>
+      <dl class="kv">
+        <dt>Amount</dt><dd><b>{{ o.amount|fmt }} {{ o.currency }}</b> (≈ {{ o.usd_value|money }})</dd>
+        <dt>Indicative rate</dt><dd>{{ o.quote_rate or '-' }} {{ o.currency }}/USDT · fee {{ o.fee_pct }}% <span class="small muted">(mock rate table)</span></dd>
+        <dt>Final rate</dt><dd>{{ o.final_rate or 'not fixed yet' }}</dd>
+        <dt>Operator</dt><dd>{{ o.operator_name or 'Unassigned' }}</dd>
+        <dt>Compliance</dt><dd>{{ m.flags(o.flags) or 'No flags' }}</dd>
+        <dt>Client</dt><dd><a href="/clients/{{ client.id }}">{{ m.client(client) }}</a> · {{ client.full_name }} · {{ m.kyc(client.kyc_status) }}</dd>
+      </dl>
+    </div>
+    <div class="card"><h2>Timeline</h2>
+      <ul class="timeline">{% for ev in events %}<li><b>{{ STATUS_LABELS.get(ev.status, ev.status) }}</b> <span class="muted small">· {{ ev.actor }} · {{ ev.created_at }}</span>{% if ev.note %}<div class="small">{{ ev.note }}</div>{% endif %}</li>{% endfor %}</ul>
+    </div>
+    {% if other %}<div class="card"><h2>Client's other orders</h2><table><tbody>{% for x in other %}<tr><td><a href="/orders/{{ x.id }}">{{ x.code }}</a></td><td>{{ x.amount|fmt }} {{ x.currency }}</td><td>{{ m.status(x.status) }}</td><td class="small muted">{{ x.created_at[:16] }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+  </div>
+  <div class="grid" style="align-content:start">
+    <div class="card"><h2>Change status</h2>
+      <form method="post" action="/orders/{{ o.id }}/status">
+        <select name="status" style="width:100%;margin-bottom:8px">{% for s in STATUSES %}<option value="{{ s }}" {{ 'selected' if s==o.status }}>{{ STATUS_LABELS[s] }}</option>{% endfor %}</select>
+        <input name="note" placeholder="Note to client (optional)" style="width:100%;margin-bottom:8px">
+        <button class="btn pri">Update &amp; notify client</button>
+      </form></div>
+    <div class="card"><h2>Assign operator</h2>
+      <form method="post" action="/orders/{{ o.id }}/assign" class="actions"><select name="operator_id">{% for op in ops %}<option value="{{ op.id }}" {{ 'selected' if op.id==o.operator_id }}>{{ op.name }}</option>{% endfor %}</select><button class="btn">Assign</button></form></div>
+    <div class="card"><h2>Fix final rate</h2>
+      <form method="post" action="/orders/{{ o.id }}/rate" class="actions"><input name="rate" type="number" step="any" value="{{ o.final_rate or o.quote_rate }}" style="width:130px"> <span class="muted" style="align-self:center">{{ o.currency }}/USDT</span><button class="btn">Confirm rate</button></form></div>
+    <div class="card"><h2>Message the client</h2>
+      <form method="post" action="/orders/{{ o.id }}/message"><textarea name="text" placeholder="e.g. Courier arrives at 15:00 at the hotel lobby" required></textarea><button class="btn pri" style="margin-top:8px">Send via bot</button></form></div>
+  </div>
+</div>
+{% endblock %}

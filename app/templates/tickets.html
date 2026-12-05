@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}
+{% block content %}
+<div class="top"><div><h1>Support</h1><div class="sub">Client messages from the bot. Replies here (or in the staff group) go back to the client in Telegram.</div></div></div>
+<div class="filters">{% for k, l in [('active','Active'),('closed','Closed'),('all','All')] %}<a class="btn sm {{ 'pri' if status==k }}" href="?status={{ k }}">{{ l }}</a>{% endfor %}</div>
+<div class="card" style="padding:4px 8px"><table><thead><tr><th>Ticket</th><th>Client</th><th>Subject / last message</th><th class="num">Msgs</th><th>Updated</th><th>Status</th></tr></thead><tbody>
+{% for t in rows %}<tr><td><a href="/tickets/{{ t.id }}"><b>{{ t.code }}</b></a></td><td>{{ m.client(t) }}</td>
+<td><b>{{ t.subject }}</b><div class="small muted">{{ (t.last_text or '')[:90] }}</div></td><td class="num">{{ t.n_msgs }}</td><td class="small">{{ t.updated_at[:16] }}</td><td>{{ m.tstatus(t.status) }}</td></tr>
+{% else %}<tr><td colspan="6" class="empty">No tickets</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

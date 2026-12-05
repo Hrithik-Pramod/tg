@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}
+{% block content %}
+<div class="top"><div><h1>{{ t.code }} {{ m.tstatus(t.status) }}</h1><div class="sub">{{ t.subject }} · <a href="/clients/{{ t.cid }}">{{ m.client(t) }}</a> · {{ m.kyc(t.kyc_status) }}</div></div>
+  <div class="right">{% if t.status != 'closed' %}<form method="post" action="/tickets/{{ t.id }}/close" class="inline"><button class="btn">✔️ Close ticket</button></form>{% endif %}<a class="btn" href="/tickets">← Inbox</a></div></div>
+<div class="grid g-main">
+  <div class="card">
+    <div class="chat" id="chat">{% for msg in msgs %}<div class="msg {{ msg.sender }}">{{ msg.text }}<div class="meta">{{ msg.author }} · {{ msg.created_at[5:16] }}</div></div>{% endfor %}</div>
+    <form method="post" action="/tickets/{{ t.id }}/reply" style="margin-top:14px"><textarea name="text" placeholder="Type a reply. It will be sent to the client in Telegram." required></textarea>
+      <button class="btn pri" style="margin-top:8px">Send reply</button></form>
+  </div>
+  <div class="card" style="align-self:start"><h2>Client's recent orders</h2>
+    {% for o in orders %}<div style="padding:5px 0"><a href="/orders/{{ o.id }}">{{ o.code }}</a> · {{ o.amount|fmt }} {{ o.currency }} {{ m.status(o.status) }}</div>{% else %}<div class="muted">No orders</div>{% endfor %}</div>
+</div>
+<script>const c=document.getElementById('chat');c.scrollTop=c.scrollHeight;</script>
+{% endblock %}

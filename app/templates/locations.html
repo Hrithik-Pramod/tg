@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="top"><div><h1>Locations</h1><div class="sub">{{ countries|length }} countries. Changes show in the bot immediately. Click × to pause a city.</div></div></div>
+<div class="grid g-main">
+  <div class="card">
+    {% set ns = namespace(region='') %}
+    {% for co in countries %}
+      {% if co.region != ns.region %}{% set ns.region = co.region %}<div class="region-h">{{ co.region }}</div>{% endif %}
+      <div style="display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)">
+        <div style="width:190px;{{ 'opacity:.45' if not co.active }}"><b>{{ co.flag }} {{ co.name }}</b><div class="small muted">{{ co.currency }} · {{ co.n_orders }} orders / 30d</div></div>
+        <div class="chips" style="flex:1">{% for ci in by_country.get(co.code, []) %}<span class="chip {{ 'off' if not ci.active }}">{{ ci.name }}<form method="post" action="/locations/city/{{ ci.id }}/toggle" class="inline"><button title="Toggle">{{ '×' if ci.active else '↺' }}</button></form></span>{% endfor %}</div>
+        <form method="post" action="/locations/country/{{ co.code }}/toggle" class="inline"><button class="btn sm">{{ 'Pause' if co.active else 'Activate' }}</button></form>
+      </div>
+    {% endfor %}
+  </div>
+  <div class="grid" style="align-content:start">
+    <div class="card"><h2>Requested by clients</h2>
+      {% for r in reqs %}<div style="padding:7px 0;border-bottom:1px solid var(--line)"><b>{{ r.text }}</b> <span class="pill st-{{ 'new' if r.status=='new' else 'closed' }}">{{ r.status }}</span>
+        <div class="small muted">{{ ('@' ~ r.username) if r.username else r.full_name }} · {{ r.created_at[:10] }}</div>
+        {% if r.status == 'new' %}<div class="actions" style="margin-top:4px">{% for s in ['planned','added','declined'] %}<form method="post" action="/locations/requests/{{ r.id }}" class="inline"><input type="hidden" name="status" value="{{ s }}"><button class="btn sm">{{ s|capitalize }}</button></form>{% endfor %}</div>{% endif %}
+      </div>{% else %}<div class="muted">No requests</div>{% endfor %}</div>
+    <div class="card"><h2>Add a city</h2><form method="post" action="/locations/city" class="actions">
+      <select name="country_code">{% for co in countries|sort(attribute='name') %}<option value="{{ co.code }}">{{ co.flag }} {{ co.name }}</option>{% endfor %}</select>
+      <input name="name" placeholder="City" required style="width:140px"><button class="btn pri">Add</button></form></div>
+    <div class="card"><h2>Add a country</h2><form method="post" action="/locations/country" class="actions">
+      <input name="code" placeholder="ISO code (e.g. PH)" maxlength="2" required style="width:130px"><input name="name" placeholder="Name" required style="width:140px"><input name="flag" placeholder="Flag 🇵🇭" style="width:80px">
+      <select name="region">{% for r in ['Russia & CIS','Europe','Middle East','Asia','Americas'] %}<option>{{ r }}</option>{% endfor %}</select><input name="currency" placeholder="Currency (PHP)" required style="width:120px"><button class="btn pri">Add</button></form></div>
+  </div>
+</div>
+{% endblock %}

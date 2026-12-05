@@ -1,0 +1,77 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}
+{% block content %}
+<div class="top">
+  <div><h1>Overview</h1><div class="sub">Everything happening in the bot, in one place. Updates live.</div></div>
+  <div class="right">
+    <form method="post" action="/demo/simulate-order" class="inline"><button class="btn" title="Creates a sample incoming order">⚡ Simulate incoming order</button></form>
+    <a class="btn pri" href="/orders?status=new">Open new orders ({{ new_orders }})</a>
+  </div>
+</div>
+{% if not bot_on %}<div class="banner">Demo mode: the Telegram bot is not connected (no BOT_TOKEN), so the dashboard runs on sample data. Add the token in <span class="mono">.env</span> to go live.</div>{% endif %}
+
+<div class="grid g6">
+  {% set d = t.n - y.n %}
+  <div class="card kpi"><div class="label">Orders · last 24h</div><div class="val">{{ t.n }}</div>
+    <div class="delta {{ 'up' if d > 0 else ('down' if d < 0 else '') }}">{{ '▲' if d > 0 else ('▼' if d < 0 else '') }} {{ d|abs }} vs previous 24h ({{ y.n }})</div></div>
+  <div class="card kpi"><div class="label">Completed volume · 24h</div><div class="val">{{ t.vol|money }}</div>
+    <div class="delta">Previous 24h {{ y.vol|money }}</div></div>
+  <div class="card kpi {{ 'alert' if new_orders }}"><div class="label">Open orders</div><div class="val">{{ open_orders }}</div>
+    <div class="delta">{{ new_orders }} waiting for an operator</div></div>
+  <div class="card kpi {{ 'alert' if open_tickets }}"><div class="label">Open support tickets</div><div class="val">{{ open_tickets }}</div>
+    <div class="delta"><a href="/tickets">Answer now</a></div></div>
+  <div class="card kpi {{ 'alert' if kyc_pending }}"><div class="label">KYC to review</div><div class="val">{{ kyc_pending }}</div>
+    <div class="delta"><a href="/clients?kyc=pending">Review IDs</a></div></div>
+  <div class="card kpi"><div class="label">Avg. time to complete</div><div class="val">{{ (handle|round|int) if handle else '-' }}<span style="font-size:14px;font-weight:500"> min</span></div>
+    <div class="delta">Last 7 days</div></div>
+</div>
+
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>Orders per day <span class="muted small">· last 30 days</span></h2>{{ m.bars(series, 'n', '', 'Orders') }}</div>
+  <div class="card"><h2>Completed volume per day, USD <span class="muted small">· last 30 days</span></h2>{{ m.bars(series, 'vol', '$', 'Volume') }}</div>
+</div>
+
+<div class="grid g-main" style="margin-top:14px">
+  <div class="card">
+    <h2>Live queue <span class="muted small">· open orders, newest first</span></h2>
+    {% if queue %}
+    <table><thead><tr><th>Order</th><th>Service</th><th>Location</th><th class="num">Amount</th><th>Client</th><th>Status</th><th></th></tr></thead><tbody>
+    {% for o in queue %}<tr>
+      <td style="white-space:nowrap"><a href="/orders/{{ o.id }}"><b>{{ o.code }}</b></a><div class="small muted">{{ o.created_at[5:16] }}</div></td>
+      <td>{{ m.svc(o.service) }}</td>
+      <td>{{ o.country_flag }} {{ o.city_name }}</td>
+      <td class="num">{{ o.amount|fmt }} {{ o.currency }}<div class="small muted">≈ {{ o.usd_value|money }}</div></td>
+      <td>{{ m.client(o) }} {{ m.flags(o.flags) }}</td>
+      <td>{{ m.status(o.status) }}</td>
+      <td><div class="actions">
+        {% if o.status == 'new' %}
+          <form class="inline" method="post" action="/orders/{{ o.id }}/status"><input type="hidden" name="status" value="accepted"><button class="btn sm good">Accept</button></form>
+          <form class="inline" method="post" action="/orders/{{ o.id }}/status"><input type="hidden" name="status" value="rejected"><button class="btn sm bad">Reject</button></form>
+        {% elif o.status == 'accepted' %}
+          <form class="inline" method="post" action="/orders/{{ o.id }}/status"><input type="hidden" name="status" value="in_progress"><button class="btn sm">Start</button></form>
+        {% else %}
+          <form class="inline" method="post" action="/orders/{{ o.id }}/status"><input type="hidden" name="status" value="completed"><button class="btn sm good">Complete</button></form>
+        {% endif %}
+      </div></td>
+    </tr>{% endfor %}</tbody></table>
+    {% else %}<div class="empty">No open orders 🎉</div>{% endif %}
+  </div>
+  <div class="grid" style="align-content:start">
+    <div class="card">
+      <h2>Top countries by volume <span class="muted small">· 30 days, completed</span></h2>
+      {% set mx = (top_countries|map(attribute='vol')|max) if top_countries else 1 %}
+      {% for r in top_countries %}<div class="hbar" data-tip="{{ r.name }}: {{ r.vol|money }} · {{ r.n }} orders">
+        <div>{{ r.flag }} {{ r.name }}</div><div class="track"><div class="fill" style="width:{{ (100 * r.vol / mx)|round(1) }}%"></div></div><div class="v">{{ r.vol|money }}</div></div>{% endfor %}
+    </div>
+    <div class="card">
+      <h2>Service mix <span class="muted small">· 30 days, orders</span></h2>
+      {% set mx = (svc_mix|map(attribute='n')|max) if svc_mix else 1 %}
+      {% for r in svc_mix %}<div class="hbar" data-tip="{{ SERVICES[r.service][1] }}: {{ r.n }} orders · {{ r.vol|money }}">
+        <div>{{ m.svc(r.service) }}</div><div class="track"><div class="fill" style="width:{{ (100 * r.n / mx)|round(1) }}%"></div></div><div class="v">{{ r.n }}</div></div>{% endfor %}
+    </div>
+    <div class="card">
+      <h2>Support inbox</h2>
+      {% for t in tickets %}<div style="padding:6px 0;border-bottom:1px solid var(--line)"><a href="/tickets/{{ t.id }}"><b>{{ t.code }}</b></a> {{ m.tstatus(t.status) }}<div class="small muted">{{ m.client(t) }} · {{ t.subject }}</div></div>{% else %}<div class="empty">Inbox zero</div>{% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}
